@@ -6,7 +6,6 @@ import { setSettings_syncConfig, setSubtitle, setSubtitleName } from '../../redu
 import { getSyncConfig, selectSubtitle, selectSubtitleName, selectSubtitleSync, selectVideoName, selectVideoSrc } from '../../redux/selectors';
 import { authFetch, getUser } from '../../common/auth';
 import store from '../../redux/store';
-import Utils from '../../utils/utils';
 import { libraryPath } from '../../common/episodes';
 import { TRANSLATE_EVENT } from '../AutoFilter/translateJobs';
 
@@ -369,13 +368,19 @@ function SubtitleEditor(props) {
             return;
         }
 
-        // Prefer the loaded subtitle's own server path; fall back to the video's path (matching saveRemote).
-        let filePath = subtitleName?.toLowerCase().startsWith('http')
-            ? Utils.serverRelativePath(subtitleName, domain)
-            : null;
+        // Saved next to the loaded subtitle (else the video) as a new file for the target language —
+        // "Movie.en.srt" -> "Movie.ar.srt" — never over the subtitle that was translated.
+        // libraryPath decodes the path ("Stranger%20on%20the%20run" -> "Stranger on the run"; the
+        // raw URL path once created a folder by that name) and accepts any address of the backend.
+        const translatedPath = (rel) => '/' + rel.replace(/\.[^/.]+$/, '').replace(/\.[a-z]{2,3}$/i, '') + `.${targetLang}.srt`;
+        let filePath = null;
+        if (subtitleName?.toLowerCase().startsWith('http')) {
+            const rel = libraryPath(subtitleName, domain);
+            if (rel) filePath = translatedPath(rel);
+        }
         if (!filePath && videoSrc) {
-            const rel = Utils.serverRelativePath(videoSrc, domain);
-            if (rel) filePath = rel.replace(/\.[^/.]+$/, '.srt');
+            const rel = libraryPath(videoSrc, domain);
+            if (rel) filePath = translatedPath(rel);
         }
         if (!filePath) {
             const input = window.prompt('Enter server path to save subtitle:', `/${videoName}.srt`);
