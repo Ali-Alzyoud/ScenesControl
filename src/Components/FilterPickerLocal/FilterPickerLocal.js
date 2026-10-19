@@ -238,20 +238,17 @@ function FilterPicker({
     const [downloadUrl, setDownloadUrl] = useState('');
     const [batchMode, setBatchMode] = useState(false);
     const [dlJobs, setDlJobs] = useState({}); // { [clientId]: job }
-    const dlEsRefs = useRef({});              // { [clientId]: EventSource }
+    const dlWatched = useRef({});             // { [clientId]: { jobId, url, folderPath, missing } } — progress polled
     const dlRetryCounts = useRef({});         // { [clientId]: number }
     const MAX_DL_RETRIES = 3;
 
-    // This component fully unmounts when the Store panel closes (see Menu.js). Without this,
-    // every open EventSource here leaks — and since syncActiveJobs re-subscribes to any still-
-    // running job on every mount, reopening the panel during a download piles up one more leaked
-    // connection each time, which is what made the page grind to a halt.
-    useEffect(() => {
-        return () => {
-            Object.values(dlEsRefs.current).forEach(es => es?.close());
-            dlEsRefs.current = {};
-        };
-    }, []);
+    // Download progress is polled — one request every DL_POLL_MS for all downloads — rather than
+    // one event stream per download: a browser opens at most 6 connections to this server, and
+    // each stream held one for as long as its download ran, so a few downloads left nothing for
+    // opening content or starting another one (it all queued behind them and seemed to hang).
+    const DL_POLL_MS = 2000;
+    const dlPollTimer = useRef(null);
+    useEffect(() => () => { clearTimeout(dlPollTimer.current); dlWatched.current = {}; }, []);
 
     const genId = () => Math.random().toString(36).slice(2) + Date.now().toString(36);
     const [moving, setMoving] = useState(false);
@@ -334,50 +331,61 @@ function FilterPicker({
     // Subscribes to a job's SSE progress stream and keeps its dlJobs entry updated.
     // Shared by startDownload (jobs this session created) and syncActiveJobs (jobs discovered
     // from the server that were already running/queued before this page loaded).
-    const attachToJob = (clientId, jobId, url, folderPath) => {
+    // One finished download (code 0 = done): retried a few times if it failed, else marked done.
+    const finishDownload = (clientId, { url, folderPath }, code) => {
+        const hasError = code !== 0;
+        const cur = dlRetryCounts.current[clientId] || 0;
+        if (hasError && cur < MAX_DL_RETRIES) {
+            dlRetryCounts.current[clientId] = cur + 1;
+            setDlJobs(prev => prev[clientId] ? { ...prev, [clientId]: { ...prev[clientId], statusLine: `Failed — retrying ${cur + 1}/${MAX_DL_RETRIES}…`, percent: 0 } } : prev);
+            setTimeout(() => startDownload({ url, folderPath, clientId }), 3000);
+        } else {
+            delete dlRetryCounts.current[clientId];
+            setDlJobs(prev => prev[clientId] ? { ...prev, [clientId]: { ...prev[clientId], done: true, error: hasError, percent: hasError ? prev[clientId].percent : 100, statusLine: hasError ? 'Failed after retries' : 'Complete' } } : prev);
+            if (!hasError) { resync(); fetchDlHistory(); }
+        }
+    };
+
+    const pollDownloads = async () => {
+        clearTimeout(dlPollTimer.current);
+        dlPollTimer.current = null;
+        const watched = dlWatched.current;
+        if (!Object.keys(watched).length) return;
         const domain = localStorage.getItem('domain');
-        const token = localStorage.getItem('rc_auth_token');
-        const es = new EventSource(`${domain}/api/v1/files/ytdlp/${jobId}/events?token=${token}`);
-        dlEsRefs.current[clientId] = es;
-
-        es.onmessage = ev => {
-            const msg = JSON.parse(ev.data);
-            if (msg.type === 'done') {
-                es.close();
-                delete dlEsRefs.current[clientId];
-                const hasError = msg.code !== 0;
-                const cur = dlRetryCounts.current[clientId] || 0;
-                if (hasError && cur < MAX_DL_RETRIES) {
-                    dlRetryCounts.current[clientId] = cur + 1;
-                    setDlJobs(prev => prev[clientId] ? { ...prev, [clientId]: { ...prev[clientId], statusLine: `Failed — retrying ${cur + 1}/${MAX_DL_RETRIES}…`, percent: 0 } } : prev);
-                    setTimeout(() => startDownload({ url, folderPath, clientId }), 3000);
-                } else {
-                    delete dlRetryCounts.current[clientId];
-                    setDlJobs(prev => prev[clientId] ? { ...prev, [clientId]: { ...prev[clientId], done: true, error: hasError, percent: hasError ? prev[clientId].percent : 100, statusLine: hasError ? 'Failed after retries' : 'Complete' } } : prev);
-                    if (!hasError) { resync(); fetchDlHistory(); }
+        let jobs = null;
+        try {
+            const res = await authFetch(`${domain}/api/v1/files/ytdlp/jobs?finished=1`);
+            if (res.ok) jobs = (await res.json()).jobs || [];
+        } catch {}
+        if (jobs) {
+            const byId = Object.fromEntries(jobs.map(j => [j.jobId, j]));
+            for (const [clientId, w] of Object.entries(watched)) {
+                const job = byId[w.jobId];
+                if (!job) {
+                    // Gone from the server's list (finished over a minute ago, or the server
+                    // restarted and resumed it under a new id, which syncActiveJobs picks up).
+                    if (++w.missing >= 2) { delete watched[clientId]; finishDownload(clientId, w, 0); }
+                    continue;
                 }
-            } else {
-                const text = msg.text || '';
-                const prog = text.match(/\[download\]\s+([\d.]+)%\s+of\s+~?\s*([\S]+)\s+at\s+([\S]+)\s+ETA\s+(\S+)/);
-                if (prog) {
-                    setDlJobs(prev => prev[clientId] ? { ...prev, [clientId]: { ...prev[clientId], percent: parseFloat(prog[1]), speed: prog[3], eta: prog[4], statusLine: `${prog[1]}% of ${prog[2]} · ${prog[3]} · ETA ${prog[4]}` } } : prev);
-                } else {
-                    const dest = text.match(/\[download\] Destination:\s+(.+)/);
-                    if (dest) {
-                        setDlJobs(prev => prev[clientId] ? { ...prev, [clientId]: { ...prev[clientId], filename: dest[1].trim().split('/').pop() } } : prev);
-                    } else if (text.trim()) {
-                        setDlJobs(prev => prev[clientId] ? { ...prev, [clientId]: { ...prev[clientId], statusLine: text.trim().slice(0, 120) } } : prev);
-                    }
+                w.missing = 0;
+                if (job.status === 'done' || job.status === 'error') {
+                    delete watched[clientId];
+                    finishDownload(clientId, w, job.code ?? (job.status === 'done' ? 0 : 1));
+                    continue;
                 }
+                setDlJobs(prev => prev[clientId] ? { ...prev, [clientId]: {
+                    ...prev[clientId], percent: job.percent, speed: job.speed, eta: job.eta,
+                    filename: job.filename || prev[clientId].filename,
+                    statusLine: job.status === 'queued' ? `Queued${job.queuePosition ? ` (#${job.queuePosition})` : ''}` : (job.statusLine || prev[clientId].statusLine),
+                } } : prev);
             }
-        };
+        }
+        if (Object.keys(dlWatched.current).length) dlPollTimer.current = setTimeout(pollDownloads, DL_POLL_MS);
+    };
 
-        es.onerror = () => {
-            setDlJobs(prev => {
-                if (!prev[clientId] || prev[clientId]?.done) return prev;
-                return { ...prev, [clientId]: { ...prev[clientId], statusLine: 'Reconnecting…' } };
-            });
-        };
+    const attachToJob = (clientId, jobId, url, folderPath) => {
+        dlWatched.current[clientId] = { jobId, url, folderPath, missing: 0 };
+        if (!dlPollTimer.current) dlPollTimer.current = setTimeout(pollDownloads, 300);
     };
 
     // Pick up downloads that are already running/queued on the server — started from another
@@ -407,7 +415,7 @@ function FilterPicker({
                 return Object.keys(additions).length ? { ...prev, ...additions } : prev;
             });
             jobs.forEach(job => {
-                if (!dlEsRefs.current[job.jobId]) attachToJob(job.jobId, job.jobId, job.url, job.folderPath);
+                if (!Object.values(dlWatched.current).some(w => w.jobId === job.jobId)) attachToJob(job.jobId, job.jobId, job.url, job.folderPath);
             });
         } catch {}
     }, [isAdmin]);
@@ -448,8 +456,7 @@ function FilterPicker({
             setDownloadUrl('');
             setShowDownload(null);
         } else {
-            dlEsRefs.current[clientId]?.close();
-            delete dlEsRefs.current[clientId];
+            delete dlWatched.current[clientId];
         }
 
         const retryCount = dlRetryCounts.current[clientId] || 0;
@@ -486,8 +493,7 @@ function FilterPicker({
     };
 
     const removeJob = (clientId) => {
-        dlEsRefs.current[clientId]?.close();
-        delete dlEsRefs.current[clientId];
+        delete dlWatched.current[clientId];
         delete dlRetryCounts.current[clientId];
         setDlJobs(prev => { const n = { ...prev }; delete n[clientId]; return n; });
     };
