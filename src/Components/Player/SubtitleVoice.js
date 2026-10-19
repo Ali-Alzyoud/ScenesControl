@@ -85,7 +85,8 @@ function SubtitleVoice({ videoRef, subtitle, subtitleName, subtitleDelay, volume
         if (!track) return;
         const domain = localStorage.getItem('domain');
         const token = encodeURIComponent(getToken() || '');
-        const clipUrl = (i) => `${domain}/tts/${track.id}/${i}?token=${token}`;
+        // v=2: clips cached by browsers before Edge's voice was fixed (Piper stand-ins) aren't reused.
+        const clipUrl = (i) => `${domain}/tts/${track.id}/${i}?v=2&token=${token}`;
         const ready = new Set();
         const clips = new Map(); // line index -> Audio (loaded/loading)
         let current = null;      // { index, audio }
