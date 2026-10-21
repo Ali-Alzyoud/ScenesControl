@@ -645,7 +645,7 @@ function FilterPicker({
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ fromPath, toParent }),
             });
-            if (!res.ok) { alert.error('Failed to move'); return; }
+            if (!res.ok) { alert.error((await res.json().catch(() => null))?.error || 'Failed to move'); return; }
             resync();
         } catch { alert.error('Error moving folder'); }
         finally { setMoving(false); }
@@ -693,7 +693,7 @@ function FilterPicker({
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ folderPath: item.folder }),
             });
-            if (!res.ok) { alert.error('Failed to delete'); return; }
+            if (!res.ok) { alert.error((await res.json().catch(() => null))?.error || 'Failed to delete'); return; }
             resync();
         } catch { alert.error('Error deleting folder'); }
     };
