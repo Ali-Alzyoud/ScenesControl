@@ -11,6 +11,7 @@ import { TRANSLATE_EVENT } from '../AutoFilter/translateJobs';
 
 import './style.css'
 import SubtitleRecord from './SubtitleRecord';
+import SubtitleFiles from './SubtitleFiles';
 
 const TRANSLATE_JOB_KEY = 'subtitleTranslateJob';
 
@@ -451,15 +452,8 @@ function SubtitleEditor(props) {
         }
     },[])
 
-    const refFiles = useRef();
-    const refSelectedIndex = useRef(0);
-    const showSubtitleFiles = () => {
-        const subtitleToSelect = [];
-        const srts = JSON.parse(localStorage.currentList || '[]').srts;
-        refSelectedIndex.current = srts.findIndex((item) => item === subtitleName);
-        refFiles.current = srts;
-        setShowFiles(!showFiles);
-    }
+    // Files: every subtitle next to the playing video (SubtitleFiles), not just the one it opened with.
+    const showSubtitleFiles = () => setShowFiles(on => !on);
 
     const LoadSubtitle = (url) => {
        if (url.toLowerCase().startsWith('http')) {
@@ -554,22 +548,16 @@ function SubtitleEditor(props) {
             <input type='checkbox' ref={checkBox}/><span>Keep original subtitle when translate</span>
             <br/>
             <br/>
-            {showFiles ?
-                <table style={{marginRight: '20px', display: 'inline-block'}}>
-                    {
-                        refFiles.current.map((file, index) => {
-                            return <div style={{
-                                padding: '5px',
-                                backgroundColor: refSelectedIndex.current === index ? '#ddd' : '#fff',
-                                cursor: 'pointer'
-                            }} key={index + file} onClick={() => {
-                                LoadSubtitle(file);
-                                setShowFiles(false);
-                            }}>{file}</div>
-                        })
-                    }
-                </table>
-            : null}
+            {showFiles && (
+                <SubtitleFiles
+                    videoSrc={videoSrc}
+                    videoName={decodeURIComponent(String(videoName || '').split('?')[0])}
+                    subtitleName={subtitleName}
+                    onLoad={(url) => LoadSubtitle(url)}
+                    onUnload={() => { setSubtitle([]); setSubtitleName(''); }}
+                    onClose={() => setShowFiles(false)}
+                />
+            )}
             {showSubtitle ? 
             <div className='table-container'>
                 <table style={{ float: hasSyncSubtitleFile ? 'left' : 'unset', marginRight: '20px' }}>

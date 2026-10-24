@@ -103,7 +103,8 @@ let PlayIcon = MdPlayArrow;
 
 const SPEED_PRESETS = [0.5, 1, 2, 3];
 
-// Subtitle files sitting in the same folder as the given video, as [{ name, url }]. Uses the
+// Subtitle files sitting in the same folder as the given video, as [{ name, url, path, size, time }]
+// (path: under the library, for deleting). Uses the
 // search endpoint for just that folder rather than downloading the whole library listing, and
 // includes the auth token in each URL — static files require it, and without it a picked
 // subtitle silently loaded as an empty file.
@@ -130,7 +131,7 @@ export const findSubtitlesForVideo = async (videoSrc) => {
         const folder = items.find(i => i.folder === videoDir);
         return (folder?.files || [])
             .filter(f => f.type === 'SRT')
-            .map(f => ({ name: f.name, url: `${domain}/static/${videoDir}/${f.name}?token=${encodeURIComponent(token)}` }));
+            .map(f => ({ name: f.name, url: `${domain}/static/${videoDir}/${f.name}?token=${encodeURIComponent(token)}`, path: `${videoDir}/${f.name}`, size: f.size, time: f.time }));
     } catch {
         return [];
     }
