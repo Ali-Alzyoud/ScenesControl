@@ -1,5 +1,5 @@
 import { useEffect, useState, useCallback, useRef, useMemo } from 'react'
-import { MdHistory } from 'react-icons/md'
+import { MdHistory, MdCast, MdCastConnected } from 'react-icons/md'
 import { MdFilterAlt, MdClose, MdSync, MdArrowUpward, MdArrowDownward, MdShuffle, MdFileDownload, MdPlaylistAdd, MdAdd, MdRemove, MdVisibility, MdVisibilityOff, MdSubtitles, MdFilterAltOff } from 'react-icons/md'
 import FileRecord from './FileRecordLocal'
 import { createPortal } from 'react-dom'
@@ -7,12 +7,13 @@ import AIChat from '../AIChat/AIChat'
 import AutoFilterJobs from '../AutoFilter/AutoFilterJobs'
 import { openImdb } from '../../common/imdb'
 import { titleImage } from '../../common/posters'
-import { pairEpisodeFiles } from '../../common/episodes'
+import { pairEpisodeFiles, isArabicSubtitleName } from '../../common/episodes'
 import { startAutoFilter, useAutoFilterJobs, isActive as isFilterJobActive } from '../AutoFilter/autoFilter'
 import { startTranscribe, useTranscribeJobs } from '../AutoFilter/transcribe'
 import { useTranslateJobs } from '../AutoFilter/translateJobs'
 import * as API from '../../common/API/API'
 import { authFetch, getUser, isController } from '../../common/auth'
+import { isMirrorOn, setMirrorOn, sendBrowse, receivedBrowse, BROWSE_EVENT } from '../../common/browseMirror'
 
 import { connect } from "react-redux";
 import { setFilterItems, setSubtitle, setModalOpen, setVideoSrc, setVideoName, setDuration, setTime } from '../../redux/actions'
@@ -112,6 +113,13 @@ const yearOfItem = (item) => lastYear(item.folder.split('/').pop()) || lastYear(
 
 // "1990" -> "90s", "2020" -> "2020s" (this century spelled out, so 2000s isn't "00s").
 const decadeLabel = (d) => (Number(d) < 2000 ? `${String(d).slice(2)}s` : `${d}s`);
+
+const SIDEBAR_MIN = 90;   // px: the folder list's narrowest (names cut short with "…")
+const SIDEBAR_MAX = 420;
+
+// A TV moves one card per remote press: a smooth scroll for each, piling up, is what made the
+// cards judder there.
+const scrollBehavior = () => (document.documentElement.classList.contains('tv-screen') ? 'auto' : 'smooth');
 
 function FilterPicker({
     close,
@@ -1331,7 +1339,7 @@ function FilterPicker({
     useEffect(() => { setFocusedIndex(-1); }, [selectedFolder, filterText, randomPicks]);
 
     // Scroll focused card into view
-    useEffect(() => { focusedCardRef.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); }, [focusedIndex]);
+    useEffect(() => { focusedCardRef.current?.scrollIntoView({ block: 'nearest', behavior: scrollBehavior() }); }, [focusedIndex]);
 
     // Auto-focus episode list when panel opens
     useEffect(() => { if (episodePanel) setTimeout(() => epListRef.current?.focus(), 0); }, [episodePanel]);
@@ -1348,7 +1356,34 @@ function FilterPicker({
     }, [episodePanel]);
 
     // Scroll focused episode into view
-    useEffect(() => { focusedEpRef.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); }, [focusedEpIndex]);
+    useEffect(() => { focusedEpRef.current?.scrollIntoView({ block: 'nearest', behavior: scrollBehavior() }); }, [focusedEpIndex]);
+
+    // The folder list's width, dragged from its right edge (mouse or touch), kept across visits.
+    const [sidebarWidth, setSidebarWidth] = useState(() => {
+        const saved = Number(localStorage.getItem('folderSidebarWidth'));
+        return saved >= SIDEBAR_MIN && saved <= SIDEBAR_MAX ? saved : 210;
+    });
+    const onSidebarResizeStart = (e) => {
+        if (e.button > 0) return;
+        e.preventDefault();
+        const handle = e.currentTarget;
+        handle.setPointerCapture?.(e.pointerId);
+        const startX = e.clientX, startWidth = sidebarWidth;
+        let width = startWidth;
+        const move = (ev) => {
+            width = Math.min(SIDEBAR_MAX, Math.max(SIDEBAR_MIN, startWidth + ev.clientX - startX));
+            setSidebarWidth(width);
+        };
+        const up = () => {
+            handle.removeEventListener('pointermove', move);
+            handle.removeEventListener('pointerup', up);
+            handle.removeEventListener('pointercancel', up);
+            localStorage.setItem('folderSidebarWidth', String(Math.round(width)));
+        };
+        handle.addEventListener('pointermove', move);
+        handle.addEventListener('pointerup', up);
+        handle.addEventListener('pointercancel', up);
+    };
 
     const onEpResizeMouseDown = useCallback((e) => {
         epDragging.current = true;
@@ -1714,6 +1749,111 @@ function FilterPicker({
     // just the random-picks override — no client-side re-sort needed.
     const displayItems = randomPicks || filteredItems;
 
+    // ── "Show on TV" (common/browseMirror.js) ──────────────────────────────────────────
+    // On a remote, this Store's view is sent to the screen it controls as it changes; on the
+    // screen, the Store follows the remote's view.
+    const castMode = !!onRemoteOpen || isController();
+    const [mirrorOn, setMirrorOnState] = useState(() => castMode && isMirrorOn());
+    // The card at the top of the list: where the screen scrolls to.
+    const [anchor, setAnchor] = useState('');
+    // A card long-pressed on the remote, outlined on both (again to clear it).
+    const [picked, setPicked] = useState('');
+    const togglePick = (folder) => setPicked(p => (p === folder ? '' : folder));
+    const topCard = () => {
+        const el = containerRef.current;
+        if (!el) return '';
+        const top = el.getBoundingClientRect().top;
+        for (const card of el.querySelectorAll('.cards-grid [data-cardfolder]')) {
+            if (card.getBoundingClientRect().bottom > top + 8) return card.dataset.cardfolder;
+        }
+        return '';
+    };
+    useEffect(() => {
+        if (!castMode || !mirrorOn) return;
+        const el = containerRef.current;
+        if (!el) return;
+        const onScroll = () => setAnchor(topCard());
+        el.addEventListener('scroll', onScroll, { passive: true });
+        return () => el.removeEventListener('scroll', onScroll);
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [castMode, mirrorOn]);
+    useEffect(() => {
+        if (!castMode || !mirrorOn || !selectedFolder) return;
+        sendBrowse({
+            tab: selectedFolder, q: filterText, sortBy, sortAsc, genre, language, decade,
+            unfiltered: unfilteredOnly, title: episodePanel?.title || '', anchor, picked,
+        });
+    }, [castMode, mirrorOn, selectedFolder, filterText, sortBy, sortAsc, genre, language, decade, unfilteredOnly, episodePanel, anchor, picked]);
+    // Closing the Store (casting a title closes it too) stops the mirror.
+    useEffect(() => () => { if (castMode && isMirrorOn()) sendBrowse(null); }, [castMode]);
+    const toggleMirror = () => {
+        const on = !mirrorOn;
+        setMirrorOn(on);
+        setMirrorOnState(on);
+        if (on) setAnchor(topCard());
+        else sendBrowse(null);
+    };
+
+    // Screen side: the remote's latest view, applied a step at a time as this Store catches up —
+    // the tab first (its saved filters load with it), then search/sort/filters, the open title,
+    // and the scroll position once that card has loaded.
+    const [mirrored, setMirrored] = useState(() => (castMode ? null : receivedBrowse()));
+    useEffect(() => {
+        if (castMode) return;
+        const onBrowse = (e) => setMirrored(e.detail);
+        window.addEventListener(BROWSE_EVENT, onBrowse);
+        return () => window.removeEventListener(BROWSE_EVENT, onBrowse);
+    }, [castMode]);
+    const pickedFolder = castMode ? picked : (mirrored?.picked || '');
+    // The card the remote picked is brought on screen, even if it's below the top card.
+    const pickRevealed = useRef('');
+    useEffect(() => {
+        if (castMode || !pickedFolder || pickRevealed.current === pickedFolder) return;
+        const card = [...(containerRef.current?.querySelectorAll('.cards-grid [data-cardfolder]') || [])].find(c => c.dataset.cardfolder === pickedFolder);
+        if (!card) return;
+        pickRevealed.current = pickedFolder;
+        card.scrollIntoView({ block: 'nearest' });
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [castMode, pickedFolder, displayItems]);
+    const mirrorScrolled = useRef('');
+    useEffect(() => {
+        const m = mirrored;
+        if (!m || castMode) return;
+        const index = allTabs.findIndex(t => t.name === m.tab);
+        if (index < 0) return; // tabs not loaded yet
+        if (selectedFolder !== m.tab) { if (selectedIndex !== index) setSelectedIndex(index); return; }
+        if (filtersFor !== m.tab) return;
+        let changed = false;
+        const set = (current, next, setter) => { if (current !== next) { setter(next); changed = true; } };
+        set(filterText, m.q || '', setFilterText);
+        if (m.sortBy) set(sortBy, m.sortBy, setSortBy);
+        set(sortAsc, m.sortAsc !== false, setSortAsc);
+        set(genre, m.genre || null, setGenre);
+        set(language, m.language || null, setLanguage);
+        set(decade, m.decade || null, setDecade);
+        set(unfilteredOnly, !!m.unfiltered, setUnfilteredOnly);
+        if (randomPicks) { setRandomPicks(null); changed = true; }
+        if (changed) { mirrorScrolled.current = ''; return; }
+        if ((episodePanel?.title || '') !== (m.title || '')) {
+            const item = m.title && displayItems.find(i => i.folder === m.title);
+            if (!m.title) setEpisodePanel(null);
+            else if (item && item.files.filter(f => f.type === 'MEDIA').length > 1) {
+                openEpisodePanel({ title: item.folder, image: titleImage(localStorage.getItem('domain'), item), ...episodeListOf(item) });
+            }
+        }
+        if (!m.anchor || mirrorScrolled.current === m.anchor) return;
+        const card = [...(containerRef.current?.querySelectorAll('.cards-grid [data-cardfolder]') || [])].find(c => c.dataset.cardfolder === m.anchor);
+        if (card) {
+            mirrorScrolled.current = m.anchor;
+            card.scrollIntoView({ block: 'start' });
+            return;
+        }
+        // Further down than this screen has loaded: the next page, and again when it arrives.
+        const current = isSearching ? searchResults : tabItems[selectedFolder];
+        if (current?.hasMore && !current.loading) loadMoreCurrent();
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [mirrored, castMode, allTabs, selectedFolder, filtersFor, displayItems, tabItems, searchResults]);
+
     const pickRandom = async () => {
         // Clicking again while picks are shown re-rolls them; the ✕ beside the button clears.
         if (!selectedFolder && !isSearching) return;
@@ -1802,6 +1942,15 @@ function FilterPicker({
                             </ul>
                         )}
                     </div>
+
+                    {castMode && (
+                        <button className={`filters-toolbar-btn ${mirrorOn ? 'filters-toolbar-btn--active' : ''}`} onClick={toggleMirror}
+                            title={mirrorOn ? 'The TV shows what you browse here — click to stop' : 'Show what you browse here on the TV'}
+                            aria-pressed={mirrorOn}>
+                            {mirrorOn ? <MdCastConnected /> : <MdCast />}
+                            {mirrorOn ? 'On TV' : 'Show on TV'}
+                        </button>
+                    )}
 
                     <button className="filters-toolbar-btn filters-sort-btn" onClick={() => { setSortAsc(a => !a); setRandomPicks(null); }}
                         title={sortAsc ? 'Ascending — click for descending' : 'Descending — click for ascending'}
@@ -1898,7 +2047,7 @@ function FilterPicker({
                 {/* Folder list: the tabs as items on the left, their cards on the right. Up/Down
                     switches folder, Right/Enter goes into the cards (Left from the first column
                     comes back). A title dragged onto a folder is moved into it. */}
-                <nav className="folder-sidebar" ref={folderListRef} tabIndex={0} onKeyDown={handleFolderKeyDown} aria-label="Folders">
+                <nav className="folder-sidebar" ref={folderListRef} tabIndex={0} onKeyDown={handleFolderKeyDown} aria-label="Folders" style={{ width: sidebarWidth }}>
                     {allTabs.map((t, index) => {
                         const active = t.name === selectedFolder;
                         if (active && renamingTab === selectedFolder) {
@@ -1937,6 +2086,7 @@ function FilterPicker({
                         );
                     })}
                 </nav>
+                <div className="folder-sidebar-resize" onPointerDown={onSidebarResizeStart} title="Drag to resize" aria-hidden="true" />
                 <div className="store-main">
                 {groupByDecade && (
                     <div className={`decade-scroll-label${decadeOverlay.visible ? ' is-visible' : ''}`} aria-hidden="true">{decadeOverlay.label}</div>
@@ -2134,6 +2284,9 @@ function FilterPicker({
                                         onDragStart={isAdmin ? e => { e.dataTransfer.setData('text/plain', item.folder); dragItem.current = item.folder;} : undefined}
                                         dropTarget={isAdmin && cardDragOver === item.folder}
                                         folderKey={item.folder}
+                                        translated={item.files.some(f => f.type === 'SRT' && (f.arabic || isArabicSubtitleName(f.name)))}
+                                        picked={pickedFolder === item.folder}
+                                        onLongPress={castMode ? () => togglePick(item.folder) : undefined}
                                         imdbFile={item.files.find(f => f.type === 'MEDIA')?.name}
                                         onAskAI={() => setAiItem(item)}
                                         onImdb={() => openImdb(item.folder, item.files.find(f => f.type === 'MEDIA')?.name)}
@@ -2167,6 +2320,9 @@ function FilterPicker({
                                         onDragStart={isAdmin ? e => { e.dataTransfer.setData('text/plain', item.folder); dragItem.current = item.folder;} : undefined}
                                         dropTarget={isAdmin && cardDragOver === item.folder}
                                         folderKey={item.folder}
+                                        translated={item.files.some(f => f.type === 'SRT' && (f.arabic || isArabicSubtitleName(f.name)))}
+                                        picked={pickedFolder === item.folder}
+                                        onLongPress={castMode ? () => togglePick(item.folder) : undefined}
                                         imdbFile={item.files.find(f => f.type === 'MEDIA')?.name}
                                         onAskAI={() => setAiItem(item)}
                                         onImdb={() => openImdb(item.folder, item.files.find(f => f.type === 'MEDIA')?.name)}
@@ -2208,6 +2364,9 @@ function FilterPicker({
                                         onDragStart={isAdmin ? e => { e.dataTransfer.setData('text/plain', item.folder); dragItem.current = item.folder;} : undefined}
                                         dropTarget={isAdmin && cardDragOver === item.folder}
                                         folderKey={item.folder}
+                                        translated={item.files.some(f => f.type === 'SRT' && (f.arabic || isArabicSubtitleName(f.name)))}
+                                        picked={pickedFolder === item.folder}
+                                        onLongPress={castMode ? () => togglePick(item.folder) : undefined}
                                         imdbFile={item.files.find(f => f.type === 'MEDIA')?.name}
                                         onAskAI={() => setAiItem(item)}
                                         onImdb={() => openImdb(item.folder, item.files.find(f => f.type === 'MEDIA')?.name)}

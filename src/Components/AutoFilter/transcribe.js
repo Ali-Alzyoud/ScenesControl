@@ -31,6 +31,7 @@ export const useTranscribeJobs = (domain, options) => useJobList(domain, 'transc
 export const TRANSCRIBE_STAGE_LABELS = {
     queued: 'Waiting for the GPU',
     preparing: 'Loading the speech model',
+    separating: 'Separating voices from the music',
     transcribing: 'Transcribing speech',
     writing: 'Saving the subtitles',
     translating: 'Translating to Arabic',

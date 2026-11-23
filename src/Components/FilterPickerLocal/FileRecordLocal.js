@@ -2,10 +2,12 @@ import React, { useMemo, useState, useRef, useEffect } from 'react'
 import StorageHelper from '../../Helpers/StorageHelper'
 import { imdbRating } from '../../common/imdb'
 import { FaEye, FaFilter, FaPlayCircle, FaPencilAlt, FaDownload, FaTrash, FaClosedCaptioning } from 'react-icons/fa'
-import { MdVideoLibrary, MdFavorite, MdFavoriteBorder, MdAutoAwesome, MdFilterAlt, MdSubtitles } from 'react-icons/md'
+import { MdVideoLibrary, MdFavorite, MdFavoriteBorder, MdAutoAwesome, MdFilterAlt, MdSubtitles, MdTranslate } from 'react-icons/md'
 
 
-function FileRecord({ imgSrc, title, filter, isMultiEpisode, episodeCount, hasProgress: hasProgressProp, video, copy, focused, focusRef, isFavorite, onToggleFavorite, onRename, onDownload, onSearchSubtitle, onDelete, onAskAI, onGenerateFilter, onGenerateSubtitles, aiFilterProgress, onImdb, imdbFile, draggable, onDragStart, dropTarget, folderKey }) {
+const LONG_PRESS_MS = 500;
+
+function FileRecord({ imgSrc, title, filter, isMultiEpisode, episodeCount, hasProgress: hasProgressProp, video, copy, focused, focusRef, isFavorite, onToggleFavorite, onRename, onDownload, onSearchSubtitle, onDelete, onAskAI, onGenerateFilter, onGenerateSubtitles, aiFilterProgress, onImdb, imdbFile, draggable, onDragStart, dropTarget, folderKey, picked, onLongPress, translated }) {
     const [rating, setRating] = useState(null);
     useEffect(() => {
         if (!folderKey) return;
@@ -46,8 +48,40 @@ function FileRecord({ imgSrc, title, filter, isMultiEpisode, episodeCount, hasPr
         if (e.key === 'Escape') setEditing(false);
     };
 
+    // Long press (a remote's "point at this on the TV"): held still for LONG_PRESS_MS. The click
+    // that follows the finger lifting is swallowed, so it doesn't also open the title.
+    const press = useRef(null);
+    const longPressed = useRef(false);
+    const endPress = () => { if (press.current) { clearTimeout(press.current.timer); press.current = null; } };
+    useEffect(() => endPress, []);
+    const pressHandlers = onLongPress ? {
+        onPointerDown: (e) => {
+            if (e.button > 0) return;
+            endPress();
+            longPressed.current = false;
+            const timer = setTimeout(() => {
+                press.current = null;
+                longPressed.current = true;
+                navigator.vibrate?.(30);
+                onLongPress();
+            }, LONG_PRESS_MS);
+            press.current = { timer, x: e.clientX, y: e.clientY };
+        },
+        onPointerMove: (e) => {
+            const p = press.current;
+            if (p && Math.hypot(e.clientX - p.x, e.clientY - p.y) > 10) endPress(); // scrolling
+        },
+        onPointerUp: endPress,
+        onPointerCancel: endPress,
+        onPointerLeave: endPress,
+    } : {};
+    const onCardClick = (e) => {
+        if (longPressed.current) { longPressed.current = false; e.stopPropagation(); return; }
+        if (!editing) copy?.(e);
+    };
+
     return (
-        <div ref={focusRef} className={`file-record2${focused ? ' file-record2--focused' : ''}${dropTarget ? ' file-record2--drop-target' : ''}`} onClick={editing ? undefined : copy} draggable={draggable} onDragStart={onDragStart} data-cardfolder={folderKey}>
+        <div ref={focusRef} className={`file-record2${focused ? ' file-record2--focused' : ''}${picked ? ' file-record2--picked' : ''}${onLongPress ? ' file-record2--pressable' : ''}${dropTarget ? ' file-record2--drop-target' : ''}`} onClick={onCardClick} draggable={draggable} onDragStart={onDragStart} data-cardfolder={folderKey} {...pressHandlers}>
             <div className="file-record2-image-wrap">
                 {imgSrc
                     ? <img src={imgSrc} alt={localTitle} draggable={false} loading="lazy" decoding="async" />
@@ -70,6 +104,11 @@ function FileRecord({ imgSrc, title, filter, isMultiEpisode, episodeCount, hasPr
                     {filter && (
                         <span className="badge badge-filter" title="Scene filter available">
                             <FaFilter />
+                        </span>
+                    )}
+                    {translated && (
+                        <span className="badge badge-translated" title="Arabic subtitles">
+                            <MdTranslate />
                         </span>
                     )}
                     {hasProgress && (

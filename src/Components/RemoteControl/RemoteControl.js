@@ -6,6 +6,7 @@ import { SUBTITLE_COLORS, clampFontSize, clampOpacity } from '../../common/subti
 import { VIDEO_OPTIONS, AUDIO_OPTIONS, FILTER_ROWS } from '../../common/playerConfig'
 import { authFetch, debugLog } from '../../common/auth'
 import StorePicker from '../FilterPickerLocal'
+import { livePoll, onLink } from '../../common/remoteLink'
 import AIChat from '../AIChat/AIChat'
 import { playablesOf, libraryPath } from '../../common/episodes'
 import { titleImage } from '../../common/posters'
@@ -82,12 +83,7 @@ function RemoteControl({ domain, onClose }) {
     useEffect(() => {
         if (!domain) { setError('No server configured'); return; }
         let cancelled = false;
-        const poll = async () => {
-            try {
-                const res = await authFetch(`${domain}/api/v1/remote/status`);
-                if (cancelled) return;
-                if (!res.ok) { setError(res.status === 401 ? 'Session expired — reopen this panel after logging in again' : `Server error (${res.status})`); return; }
-                const data = await res.json();
+        const apply = (data) => {
                 if (!cancelled) {
                     setStatus(data);
                     setError('');
@@ -107,13 +103,24 @@ function RemoteControl({ domain, onClose }) {
                         return next;
                     });
                 }
+        };
+        const poll = async (signal) => {
+            try {
+                const res = await authFetch(`${domain}/api/v1/remote/status`, { signal });
+                if (cancelled) return;
+                if (!res.ok) { setError(res.status === 401 ? 'Session expired — reopen this panel after logging in again' : `Server error (${res.status})`); return; }
+                apply(await res.json());
             } catch (e) {
-                if (!cancelled) setError(`Can't reach server (${e?.message || 'network error'})`);
+                if (!cancelled) setError(e?.name === 'AbortError' ? "Server isn't answering" : `Can't reach server (${e?.message || 'network error'})`);
             }
         };
         poll();
-        const id = setInterval(poll, 1200);
-        return () => { cancelled = true; clearInterval(id); };
+        // The screen's status arrives as it changes over the live link (common/remoteLink.js);
+        // the request is the fallback, every 1.2 s while the link is down. A screen that stops
+        // reporting shows up through it within 5 s either way (the server then answers null).
+        const offStatus = onLink('status', (msg) => apply(msg.status));
+        const stop = livePoll(poll, { fastMs: 1200 });
+        return () => { cancelled = true; offStatus(); stop(); };
     }, [domain]);
 
     const sendCommand = async (action, value) => {

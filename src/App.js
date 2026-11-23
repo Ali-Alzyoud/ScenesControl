@@ -28,6 +28,7 @@ import { getSyncConfig, selectModalOpen, selectVideoIsLoading, selectVideoName }
 import Loader from './Components/Loader';
 import SubtitleEditor from './Components/SubtitleEditor/SubtitleEditor';
 import Utils from './utils/utils';
+import { livePoll } from './common/remoteLink'
 
 
 const KEY = {
@@ -60,7 +61,13 @@ const SESSION_ID = sessionStorage.getItem('__sessionId');
     const zoom = window.screen?.width ? window.innerWidth / window.screen.width : 1;
     root.style.setProperty('--app-overlay-inset', `${Math.ceil(64 * Math.max(1, zoom))}px`);
   };
-  const markInApp = () => { root.classList.add('in-app'); updateInset(); };
+  // The app on a TV (or tablet): Android's WebView says "Mobile" only on phones. Its weak GPU gets
+  // a lighter Store (see html.tv-screen in FilterPickerLocal/style.css).
+  const markInApp = () => {
+    root.classList.add('in-app');
+    if (!/\bMobile\b/.test(navigator.userAgent)) root.classList.add('tv-screen');
+    updateInset();
+  };
   const refresh = () => { if (root.classList.contains('in-app')) updateInset(); };
   if (window.flutter_inappwebview) markInApp();
   window.addEventListener('flutterInAppWebViewPlatformReady', markInApp);
@@ -364,11 +371,11 @@ function App(props) {
     // sign-in) out from under the user, which looked like an unrelated screen flashing open and
     // closing.
     if (!syncDomain || isController()) return;
-    const poll = async () => {
+    const poll = async (signal) => {
       const t = getToken(); if (!t) return;
       try {
         const res = await fetch(`${syncDomain}/api/v1/remote/play`, {
-          headers: { Authorization: `Bearer ${t}` },
+          headers: { Authorization: `Bearer ${t}` }, signal,
         });
         if (!res.ok) return;
         const cmd = await res.json();
@@ -408,8 +415,9 @@ function App(props) {
         window.location.reload();
       } catch (e) { console.error('[remote] poll err', e); }
     };
-    const id = setInterval(poll, 1_500);
-    return () => clearInterval(id);
+    // At once when a remote casts something (common/remoteLink.js), else every 1.5 s while that
+    // link is down.
+    return livePoll(poll, { types: ['play'], fastMs: 1_500 });
   }, [syncDomain, videoName]);
 
   useEffect(() => {

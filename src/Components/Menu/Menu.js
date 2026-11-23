@@ -26,6 +26,7 @@ import { selectVideoName } from '../../redux/selectors'
 
 import './menu.css'
 import { openContent } from '../FilterPickerLocal/FilterPickerLocal'
+import { BROWSE_EVENT } from '../../common/browseMirror'
 import StorageHelper from '../../Helpers/StorageHelper'
 import { authFetch, getUser, clearAuth, getToken, debugLog } from '../../common/auth'
 
@@ -216,6 +217,22 @@ function Menu({ videoName, setFilterItems, setVideoSrc, setVideoName, setSubtitl
         window.addEventListener('rc:content', showStore);
         return () => window.removeEventListener('rc:content', showStore);
     }, [showStore]);
+
+    // A remote showing its Store here ("Show on TV", common/browseMirror.js): open the Store for
+    // it, and close it again when the remote stops — unless it was already open before.
+    const mirroredStore = useRef(false);
+    useEffect(() => {
+        const onBrowse = (e) => {
+            if (e.detail) {
+                setfilterPicker2(open => { if (!open) mirroredStore.current = true; return true; });
+            } else if (mirroredStore.current) {
+                mirroredStore.current = false;
+                setfilterPicker2(false);
+            }
+        };
+        window.addEventListener(BROWSE_EVENT, onBrowse);
+        return () => window.removeEventListener(BROWSE_EVENT, onBrowse);
+    }, []);
 
     // Homepage shortcuts (HomeQR, in App.js) can't reach this component's state directly — same
     // custom-event pattern as rc:content above.
@@ -429,7 +446,7 @@ function Menu({ videoName, setFilterItems, setVideoSrc, setVideoName, setSubtitl
             {about && <About close={() => { setabout(false) }} />}
             {settings && <Settings close={() => { setSettings(false) }} />}
             {filterPicker && <FilterPicker close={() => { setfilterPicker(false) }} />}
-            {filterPicker2 && <FilterPicker2 path={domain+API_FILES} videoPath={domain+API_VIDEO} apiUrl={domain+API} close={() => { setfilterPicker2(false) }} />}
+            {filterPicker2 && <FilterPicker2 path={domain+API_FILES} videoPath={domain+API_VIDEO} apiUrl={domain+API} close={() => { mirroredStore.current = false; setfilterPicker2(false) }} />}
             {loginOpen && <Login domain={domain} onClose={() => { debugLog('Login modal: onClose (manual/backdrop)'); setLoginOpen(false); }} onSuccess={() => { debugLog('Login modal: onSuccess', { user: getUser() }); setCurrentUser(getUser()); setLoginOpen(false); showStore(); }} />}
             {sessionsOpen && <Sessions close={() => setSessionsOpen(false)} />}
             {speedTestOpen && <SpeedTest close={() => setSpeedTestOpen(false)} />}

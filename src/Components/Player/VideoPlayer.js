@@ -15,6 +15,7 @@ import { SCREEN_EFFECT_EVENT, screenEffects } from "./screenEffects";
 import { exitPseudoFullscreen } from "./remoteFullscreen";
 import Hls from "hls.js";
 import { getStreamMode, hlsUrlFor, onOwnServer, STREAM_MODE_EVENT } from "../../common/streamMode";
+import { debugLog } from "../../common/auth";
 
 const debounce = (func1, func, delay) => {
   let inDebounce;
@@ -92,10 +93,46 @@ class VideoPlayer extends React.PureComponent {
     }, 5000);
 
     
+    this.startHealthReport();
     document.addEventListener('keydown',this.keyHandler);
     window.addEventListener(SCREEN_EFFECT_EVENT, this.onScreenEffect);
     window.addEventListener(STREAM_MODE_EVENT, this.onStreamModeChange);
     this.setupSource();
+  }
+
+  // Once a minute while playing, a short health report to the server log (RemoteConnection
+  // routes/debug.js): playback that turns choppy after ~40 minutes and is fixed by reopening the
+  // app is something building up on the device, and this shows what — dropped frames, JS memory,
+  // page size, main-thread stalls, buffer.
+  startHealthReport = () => {
+    let lastDropped = null, lastTotal = null, maxLag = 0, expected = performance.now() + 500;
+    this.lagTimer = setInterval(() => {
+      const now = performance.now();
+      maxLag = Math.max(maxLag, now - expected);
+      expected = now + 500;
+    }, 500);
+    this.healthTimer = setInterval(() => {
+      const video = this.player.current;
+      if (!video || video.paused || !this.props.videoName) { maxLag = 0; return; }
+      const q = video.getVideoPlaybackQuality?.() || {};
+      const dropped = q.droppedVideoFrames ?? 0, total = q.totalVideoFrames ?? 0;
+      let ahead = 0, ranges = video.buffered.length;
+      for (let i = 0; i < ranges; i++) {
+        if (video.buffered.start(i) <= video.currentTime && video.currentTime <= video.buffered.end(i)) ahead = video.buffered.end(i) - video.currentTime;
+      }
+      debugLog('playback health', {
+        at: Math.round(video.currentTime / 60),               // minute of the film
+        up: Math.round(performance.now() / 60000),            // minutes since the page loaded
+        dropped: lastDropped == null ? null : dropped - lastDropped, // frames dropped this minute
+        frames: lastTotal == null ? null : total - lastTotal,
+        heapMB: performance.memory ? Math.round(performance.memory.usedJSHeapSize / 1048576) : null,
+        dom: document.getElementsByTagName('*').length,
+        lagMs: Math.round(maxLag),                            // longest main-thread stall this minute
+        ahead: Math.round(ahead), ranges,
+        mode: this.hls ? 'hls' : 'direct', size: `${video.videoWidth}x${video.videoHeight}`,
+      });
+      lastDropped = dropped; lastTotal = total; maxLag = 0;
+    }, 60_000);
   }
 
   // The HLS stream to play for the current video, or null to play the file directly.
@@ -171,6 +208,8 @@ class VideoPlayer extends React.PureComponent {
       clearInterval(this.progressSave);
       this.progressSave = null;
     }
+    clearInterval(this.healthTimer);
+    clearInterval(this.lagTimer);
   }
 
   componentDidUpdate(prevProps, prevState) {
@@ -352,7 +391,6 @@ class VideoPlayer extends React.PureComponent {
             // ever reach the home screen underneath, since that only renders once loading clears.
             setVideoIsLoading(false);
             if (videoSrc) {
-              const { debugLog } = require('../../common/auth');
               debugLog('video onError — falling back to home', { src: String(videoSrc).replace(/token=[^&]+/, 'token=REDACTED') });
               // A navigation that differs from the current URL *only* by its hash is a
               // same-document "fragment navigation" per spec — it never reloads the page, with

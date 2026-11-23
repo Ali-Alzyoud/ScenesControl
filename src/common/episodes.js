@@ -54,6 +54,10 @@ export function subtitlesForVideo(videoName, srts) {
 // says so ("….ar.srt", "Arabic"), else by the text itself — plenty of Arabic files here are just
 // "Movie.srt". Only fetched when there's more than one to choose from.
 const ARABIC_NAME = /(^|[._\s\-[(])(ar|ara|arabic)([._\s\-\])]|$)|عربي/i;
+// Whether a subtitle's file name says it's Arabic (".ar.srt", "Arabic", "عربي") — the Store's
+// translated badge; arabicSubtitle below also looks inside when names don't tell.
+export const isArabicSubtitleName = (name) => ARABIC_NAME.test(baseName(String(name || '')).slice(-12));
+
 export async function arabicSubtitle(subs) {
     if (!subs.length) return null;
     const named = subs.find(s => ARABIC_NAME.test(baseName(s.name).slice(-12)));

@@ -21,6 +21,8 @@ import { setTime, setPlayerState, setVolume, setSettings_syncConfig, setSettings
 import { useEditorOpen } from '../../common/editorState';
 import Slider from '../Slider';
 import { openContent } from '../FilterPickerLocal/FilterPickerLocal'
+import { receive as receiveBrowse } from '../../common/browseMirror'
+import { livePoll } from '../../common/remoteLink'
 import Utils from '../../utils/utils'
 import SrtClass from '../../common/SrtClass'
 import StorageHelper from '../../Helpers/StorageHelper'
@@ -370,7 +372,9 @@ function VideoControls({ time,
         const handleOkKey = (e) => {
             if (Utils.hasActiveInput()) return;
             if (modalOpen) return;
-            if (e.keyCode !== KEY.ENTER) return;
+            // The TV app forwards the remote's OK as a script-made event: key 'Enter', keyCode 0.
+            if (e.keyCode !== KEY.ENTER && e.key !== 'Enter' && e.key !== 'NumpadEnter') return;
+            if (e.repeat) return; // OK held down
             e.preventDefault();
             okTapCount.current += 1;
             if (okTapTimer.current) clearTimeout(okTapTimer.current);
@@ -515,10 +519,10 @@ function VideoControls({ time,
         if (isController()) return;
         const domain = localStorage.getItem('domain');
         if (!domain) return;
-        const poll = async () => {
+        const pollOnce = async (signal) => {
             if (!getToken()) return; // signed out: nothing to authenticate the poll with
             try {
-                const res = await authFetch(`${domain}/api/v1/remote/control?after=${lastControlTs.current}`);
+                const res = await authFetch(`${domain}/api/v1/remote/control?after=${lastControlTs.current}`, { signal });
                 if (!res.ok) return;
                 const cmds = await res.json();
                 if (!Array.isArray(cmds)) return;
@@ -580,6 +584,8 @@ function VideoControls({ time,
                         case 'stream-mode': if (typeof cmd.value === 'string') setStreamMode(cmd.value); break;
                         // A remote asked this screen to test its connection; the result goes out with the status.
                         case 'speed-test': if (speedTestState.result?.state !== 'running') runSpeedTest(domain); break;
+                        // The remote's Store, mirrored here ("Show on TV", common/browseMirror.js).
+                        case 'browse': receiveBrowse(typeof cmd.value === 'string' ? cmd.value : ''); break;
                         case 'reload': {
                             // Pick up exactly where it was: the position is normally only saved
                             // every few seconds, and whether it was playing isn't saved at all.
@@ -620,8 +626,11 @@ function VideoControls({ time,
                 }
             } catch (e) { console.error('[remote control] poll err', e); }
         };
-        const id = setInterval(poll, 800);
-        return () => clearInterval(id);
+        // At once when the server says a command is waiting (common/remoteLink.js), else every
+        // 0.8 s while that link is down. One request at a time: when the server is slow,
+        // overlapping polls piled up and took the browser's few connections to it away from the
+        // video stream.
+        return livePoll(pollOnce, { types: ['control'], fastMs: 800 });
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, []);
 
@@ -646,8 +655,10 @@ function VideoControls({ time,
         if (!videoSrc && isController()) return;
         const domain = localStorage.getItem('domain');
         if (!domain) return;
+        let pushing = false; // one at a time, as with the poll above
         const push = () => {
-            if (!getToken()) return;
+            if (!getToken() || pushing) return;
+            pushing = true;
             authFetch(`${domain}/api/v1/remote/status`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
@@ -663,7 +674,7 @@ function VideoControls({ time,
                     subtitles: remoteSubsRef.current.map(x => x.name),
                     speedTest: speedTestState.result,
                 }),
-            }).catch(() => {});
+            }).catch(() => {}).finally(() => { pushing = false; });
         };
         push();
         const id = setInterval(push, 1200);

@@ -263,17 +263,26 @@ function SubtitleEditor(props) {
         if (!domain) { alert('Set a domain in the menu before translating'); return null; }
 
         const newSubtitle = [...subtitle];
-        const SIZE = 20;
+        // Large batches with the lines around them: the server translates with context, so a
+        // sentence split across lines comes out right (and a film is ~15 requests, not ~75).
+        const SIZE = 100;
+        const CONTEXT = 6;
+        // Taken up front: the records themselves get the translations as the loop goes.
+        const original = subtitle.map((item) => item?.content?.join?.('\n') || '');
         for (let i = 0; i < subtitle.length; i += SIZE) {
             const items = subtitle.slice(i, i + SIZE);
-            const texts = items.map((item) => item?.content?.join?.('\n') || '');
+            const texts = original.slice(i, i + SIZE);
 
             let translations;
             try {
                 const res = await authFetch(`${domain}/api/v1/translate/batch`, {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ items: texts, source: sourceLang, target: targetLang }),
+                    body: JSON.stringify({
+                        items: texts, source: sourceLang, target: targetLang,
+                        before: original.slice(Math.max(0, i - CONTEXT), i),
+                        after: original.slice(i + SIZE, i + SIZE + CONTEXT),
+                    }),
                 });
                 if (!res.ok) throw new Error((await res.json().catch(() => null))?.error || `Request failed (${res.status})`);
                 ({ translations } = await res.json());
