@@ -1056,6 +1056,9 @@ function FilterPicker({
         const savedFolder = sessionStorage["scrollFolder"];
         const savedRow = parseInt(sessionStorage["scrollRow"] || '-1', 10);
         if (!selectedFolder || savedRow <= 0 || selectedFolder !== savedFolder) return;
+        // A screen following a remote's Store ("Show on TV") scrolls where the remote is; restoring
+        // its own last position too fought that for seconds after every tab change.
+        if (!onRemoteOpen && !isController() && receivedBrowse()) return;
         let cancelled = false;
 
         (async () => {
@@ -1755,43 +1758,55 @@ function FilterPicker({
     // screen, the Store follows the remote's view.
     const castMode = !!onRemoteOpen || isController();
     const [mirrorOn, setMirrorOnState] = useState(() => castMode && isMirrorOn());
-    // The card at the top of the list: where the screen scrolls to.
-    const [anchor, setAnchor] = useState('');
+    // Where this list is scrolled to, as the screen can follow it whatever its own column count:
+    // the first card of the top row (anchor), how far past that row's top it is scrolled (frac, in
+    // rows) and how many cards that row holds (cols). Kept in a ref and sent straight from the
+    // scroll handler, so scrolling doesn't re-render the whole Store.
+    const scrollPosRef = useRef({ anchor: '', frac: 0, cols: 1 });
     // A card long-pressed on the remote, outlined on both (again to clear it).
     const [picked, setPicked] = useState('');
     const togglePick = (folder) => setPicked(p => (p === folder ? '' : folder));
-    const topCard = () => {
+    const readScrollPos = () => {
         const el = containerRef.current;
-        if (!el) return '';
+        if (!el) return { anchor: '', frac: 0, cols: 1 };
         const top = el.getBoundingClientRect().top;
         for (const card of el.querySelectorAll('.cards-grid [data-cardfolder]')) {
-            if (card.getBoundingClientRect().bottom > top + 8) return card.dataset.cardfolder;
+            const r = card.getBoundingClientRect();
+            if (r.bottom <= top + 8) continue;
+            const pitch = r.height + 16; // .cards-grid gap
+            const frac = Math.min(1, Math.max(0, (top - r.top) / pitch));
+            const cols = [...card.parentElement.children]
+                .filter(c => c.dataset.cardfolder && Math.abs(c.getBoundingClientRect().top - r.top) < 2).length;
+            return { anchor: card.dataset.cardfolder, frac: Math.round(frac * 100) / 100, cols: Math.max(1, cols) };
         }
-        return '';
+        return { anchor: '', frac: 0, cols: 1 };
     };
+    const browseViewRef = useRef(null);
+    browseViewRef.current = castMode && mirrorOn && selectedFolder ? {
+        tab: selectedFolder, q: filterText, sortBy, sortAsc, genre, language, decade,
+        unfiltered: unfilteredOnly, title: episodePanel?.title || '', picked,
+    } : null;
+    const sendView = () => { if (browseViewRef.current) sendBrowse({ ...browseViewRef.current, ...scrollPosRef.current }); };
     useEffect(() => {
         if (!castMode || !mirrorOn) return;
         const el = containerRef.current;
         if (!el) return;
-        const onScroll = () => setAnchor(topCard());
+        const onScroll = () => { scrollPosRef.current = readScrollPos(); sendView(); };
         el.addEventListener('scroll', onScroll, { passive: true });
         return () => el.removeEventListener('scroll', onScroll);
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [castMode, mirrorOn]);
     useEffect(() => {
-        if (!castMode || !mirrorOn || !selectedFolder) return;
-        sendBrowse({
-            tab: selectedFolder, q: filterText, sortBy, sortAsc, genre, language, decade,
-            unfiltered: unfilteredOnly, title: episodePanel?.title || '', anchor, picked,
-        });
-    }, [castMode, mirrorOn, selectedFolder, filterText, sortBy, sortAsc, genre, language, decade, unfilteredOnly, episodePanel, anchor, picked]);
+        sendView();
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [castMode, mirrorOn, selectedFolder, filterText, sortBy, sortAsc, genre, language, decade, unfilteredOnly, episodePanel, picked]);
     // Closing the Store (casting a title closes it too) stops the mirror.
     useEffect(() => () => { if (castMode && isMirrorOn()) sendBrowse(null); }, [castMode]);
     const toggleMirror = () => {
         const on = !mirrorOn;
         setMirrorOn(on);
         setMirrorOnState(on);
-        if (on) setAnchor(topCard());
+        if (on) scrollPosRef.current = readScrollPos();
         else sendBrowse(null);
     };
 
@@ -1819,6 +1834,40 @@ function FilterPicker({
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [castMode, pickedFolder, displayItems]);
     const mirrorScrolled = useRef('');
+    // Updates come a few times a second: each is eased into over about that long, instead of
+    // jumping, and a newer one takes over from wherever the last one had got to. Once they stop,
+    // the list settles with a row's top at the top, like the remote's own (row-snapping) list —
+    // its top card can fall mid-row here, where the rows are wider.
+    const glideRef = useRef(0);
+    const settleRef = useRef(null);
+    const glideTo = (el, target, settle = true) => {
+        cancelAnimationFrame(glideRef.current);
+        clearTimeout(settleRef.current);
+        const end = Math.max(0, Math.min(target, el.scrollHeight - el.clientHeight));
+        const start = el.scrollTop;
+        const done = () => { if (settle) settleRef.current = setTimeout(() => settleToRow(el), 350); };
+        if (Math.abs(end - start) < 1) { done(); return; }
+        const t0 = performance.now(), DURATION = 280;
+        const step = (now) => {
+            const t = Math.min(1, (now - t0) / DURATION);
+            el.scrollTop = start + (end - start) * (1 - (1 - t) * (1 - t));
+            if (t < 1) glideRef.current = requestAnimationFrame(step);
+            else done();
+        };
+        glideRef.current = requestAnimationFrame(step);
+    };
+    const settleToRow = (el) => {
+        const top = el.getBoundingClientRect().top;
+        let best = null;
+        for (const card of el.querySelectorAll('.cards-grid [data-cardfolder]')) {
+            const off = card.getBoundingClientRect().top - top;
+            if (best === null || Math.abs(off) < Math.abs(best)) best = off;
+            if (off > el.clientHeight) break;
+        }
+        if (best !== null && Math.abs(best) >= 1) glideTo(el, el.scrollTop + best, false);
+    };
+    useEffect(() => () => clearTimeout(settleRef.current), []);
+    useEffect(() => () => cancelAnimationFrame(glideRef.current), []);
     useEffect(() => {
         const m = mirrored;
         if (!m || castMode) return;
@@ -1844,19 +1893,32 @@ function FilterPicker({
                 openEpisodePanel({ title: item.folder, image: titleImage(localStorage.getItem('domain'), item), ...episodeListOf(item) });
             }
         }
-        if (!m.anchor || mirrorScrolled.current === m.anchor) return;
-        const card = [...(containerRef.current?.querySelectorAll('.cards-grid [data-cardfolder]') || [])].find(c => c.dataset.cardfolder === m.anchor);
+        const posKey = `${m.anchor}|${m.frac || 0}`;
+        if (!m.anchor || mirrorScrolled.current === posKey) return;
+        const el = containerRef.current;
+        const card = [...(el?.querySelectorAll('.cards-grid [data-cardfolder]') || [])].find(c => c.dataset.cardfolder === m.anchor);
+        const current = isSearching ? searchResults : tabItems[selectedFolder];
         if (card) {
-            mirrorScrolled.current = m.anchor;
-            // Only the grid moves (scrollIntoView would nudge the dialog and page around it too),
-            // and not at all when that card is already at the top.
-            const el = containerRef.current;
-            const delta = card.getBoundingClientRect().top - el.getBoundingClientRect().top;
-            if (Math.abs(delta) > 1) el.scrollTop += delta;
+            // The same place in the list, in this screen's columns: the remote is `frac` of a row
+            // past its row of `cols` cards starting at the anchor, i.e. that many cards further on.
+            const r = card.getBoundingClientRect();
+            const row = [...card.parentElement.children]
+                .filter(c => c.dataset.cardfolder && Math.abs(c.getBoundingClientRect().top - r.top) < 2);
+            const before = Math.max(0, row.indexOf(card));
+            const cols = Math.max(row.length, getColumns());
+            const rowsDown = (before + (m.frac || 0) * (m.cols || 1)) / cols;
+            const target = el.scrollTop + r.top - el.getBoundingClientRect().top + rowsDown * (r.height + 16);
+            // Past the end of what's loaded here: load on, and come back when it has arrived.
+            if (target > el.scrollHeight - el.clientHeight + 1 && current?.hasMore) {
+                if (!current.loading) loadMoreCurrent();
+                return;
+            }
+            mirrorScrolled.current = posKey;
+            // Only the grid moves (scrollIntoView would nudge the dialog and page around it too).
+            glideTo(el, target);
             return;
         }
         // Further down than this screen has loaded: the next page, and again when it arrives.
-        const current = isSearching ? searchResults : tabItems[selectedFolder];
         if (current?.hasMore && !current.loading) loadMoreCurrent();
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [mirrored, castMode, allTabs, selectedFolder, filtersFor, displayItems, tabItems, searchResults]);
