@@ -1134,7 +1134,8 @@ function FilterPicker({
     const handleScroll = () => {
         const el = containerRef.current;
         if (!el) return;
-        if (groupByDecade) showScrollDecade(el);
+        // Not while following a remote: it scrolls here in jumps, each one flashing the label.
+        if (groupByDecade && !followingRemote) showScrollDecade(el);
         // Saved as a row index (rounded from the measured real row height), not a raw pixel
         // offset, so restoring always snaps to a whole row instead of landing a bit off. Folder
         // is saved alongside it so a reopen only tries to restore against the same tab. Search
@@ -1804,6 +1805,8 @@ function FilterPicker({
         window.addEventListener(BROWSE_EVENT, onBrowse);
         return () => window.removeEventListener(BROWSE_EVENT, onBrowse);
     }, [castMode]);
+    // This screen is showing a remote's Store: lighter cards (style.css), like on a TV.
+    const followingRemote = !castMode && !!mirrored;
     const pickedFolder = castMode ? picked : (mirrored?.picked || '');
     // The card the remote picked is brought on screen, even if it's below the top card.
     const pickRevealed = useRef('');
@@ -1845,7 +1848,11 @@ function FilterPicker({
         const card = [...(containerRef.current?.querySelectorAll('.cards-grid [data-cardfolder]') || [])].find(c => c.dataset.cardfolder === m.anchor);
         if (card) {
             mirrorScrolled.current = m.anchor;
-            card.scrollIntoView({ block: 'start' });
+            // Only the grid moves (scrollIntoView would nudge the dialog and page around it too),
+            // and not at all when that card is already at the top.
+            const el = containerRef.current;
+            const delta = card.getBoundingClientRect().top - el.getBoundingClientRect().top;
+            if (Math.abs(delta) > 1) el.scrollTop += delta;
             return;
         }
         // Further down than this screen has loaded: the next page, and again when it arrives.
@@ -1878,7 +1885,7 @@ function FilterPicker({
     };
 
     return (
-        <div className="filters-container" onClick={close}>
+        <div className={`filters-container${followingRemote ? ' filters-container--mirrored' : ''}`} onClick={close}>
             <div className="filters-container-body" ref={modalBodyRef} onClick={e => e.stopPropagation()}>
                 {/* Toolbar */}
                 <div className="filters-container-toolbar">

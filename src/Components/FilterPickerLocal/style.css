@@ -1240,34 +1240,47 @@
    The cards flickered there while scrolling. Each card's real height only replaced its
    placeholder (content-visibility) as it came on screen, and the mandatory row snapping
    re-snapped every time, so the grid jumped; on top of that every badge blurred what was
-   behind it (backdrop-filter), which a TV's GPU redraws slowly. Plain cards instead. */
-html.tv-screen .filter-files {
+   behind it (backdrop-filter), which a TV's GPU redraws slowly. Plain cards instead — also on
+   any screen following a remote's Store ("Show on TV"), which scrolls there in jumps. */
+html.tv-screen .filter-files,
+.filters-container--mirrored .filter-files {
     scroll-snap-type: none;
 }
-html.tv-screen .file-record2 {
+html.tv-screen .file-record2,
+.filters-container--mirrored .file-record2 {
     content-visibility: visible;
     scroll-snap-align: none;
     transition: border-color 0.15s;
 }
 html.tv-screen .file-record2:hover,
-html.tv-screen .file-record2:hover .file-record2-image-wrap img {
+.filters-container--mirrored .file-record2:hover,
+html.tv-screen .file-record2:hover .file-record2-image-wrap img,
+.filters-container--mirrored .file-record2:hover .file-record2-image-wrap img {
     transform: none;
 }
-html.tv-screen .file-record2-image-wrap img {
+html.tv-screen .file-record2-image-wrap img,
+.filters-container--mirrored .file-record2-image-wrap img {
     transition: none;
 }
-html.tv-screen .file-record2--focused {
+html.tv-screen .file-record2--focused,
+.filters-container--mirrored .file-record2--focused {
     box-shadow: 0 0 0 3px #6c63ff;
 }
 html.tv-screen .file-record2-star,
+.filters-container--mirrored .file-record2-star,
 html.tv-screen .file-record2-rating,
-html.tv-screen .badge {
+.filters-container--mirrored .file-record2-rating,
+html.tv-screen .badge,
+.filters-container--mirrored .badge {
     backdrop-filter: none;
     -webkit-backdrop-filter: none;
 }
-html.tv-screen .badge-filter { background: rgba(27,138,59,0.9); }
-html.tv-screen .badge-progress { background: rgba(21,101,192,0.9); }
-html.tv-screen .badge-translated { background: rgba(196,120,10,0.9); }
+html.tv-screen .badge-filter,
+.filters-container--mirrored .badge-filter { background: rgba(27,138,59,0.9); }
+html.tv-screen .badge-progress,
+.filters-container--mirrored .badge-progress { background: rgba(21,101,192,0.9); }
+html.tv-screen .badge-translated,
+.filters-container--mirrored .badge-translated { background: rgba(196,120,10,0.9); }
 
 /* Folder list's resize handle: its right edge (FilterPickerLocal onSidebarResizeStart). Wide
    enough to grab with a finger; the visible line is the list's own border. */
