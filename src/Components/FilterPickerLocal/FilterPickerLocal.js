@@ -1881,6 +1881,8 @@ function FilterPicker({
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [castMode, pickedFolder, displayItems]);
     const mirrorScrolled = useRef('');
+    // 'ai': titles the assistant showed on the remote (AIChat) — neither picks button lit.
+    const pickKindOf = (m) => (['suggest', 'ai'].includes(m.picksKind) ? m.picksKind : 'random');
     const mirrorPicksLoading = useRef(''); // the picks (folders, one per line) being fetched for the remote
     // Updates come a few times a second: each is eased into over about that long, instead of
     // jumping, and a newer one takes over from wherever the last one had got to. Once they stop,
@@ -1948,13 +1950,13 @@ function FilterPicker({
                         if (mirrorPicksLoading.current !== wantPicks) return; // a newer set came meanwhile
                         mirrorPicksLoading.current = '';
                         if (!data?.items?.length) return;
-                        setPicksKind(m.picksKind === 'suggest' ? 'suggest' : 'random');
+                        setPicksKind(pickKindOf(m));
                         setRandomPicks(data.items);
                     })
                     .catch(() => { if (mirrorPicksLoading.current === wantPicks) mirrorPicksLoading.current = ''; });
             }
-        } else if (wantPicks && picksKind !== (m.picksKind === 'suggest' ? 'suggest' : 'random')) {
-            setPicksKind(m.picksKind === 'suggest' ? 'suggest' : 'random');
+        } else if (wantPicks && picksKind !== pickKindOf(m)) {
+            setPicksKind(pickKindOf(m));
         }
         if (changed) { mirrorScrolled.current = ''; return; }
         if ((episodePanel?.title || '') !== (m.title || '')) {
@@ -2103,7 +2105,7 @@ function FilterPicker({
                         {sortAsc ? <MdArrowUpward /> : <MdArrowDownward />}
                     </button>
                     {(() => {
-                        const randomOn = !!randomPicks && picksKind !== 'suggest';
+                        const randomOn = !!randomPicks && picksKind === 'random';
                         const suggestOn = !!randomPicks && picksKind === 'suggest';
                         const randomTitle = randomOn ? `Another ${RANDOM_COUNT} random picks` : `${RANDOM_COUNT} random picks`;
                         const suggestTitle = suggestOn ? `${SUGGEST_COUNT} more picked for you` : `${SUGGEST_COUNT} picked for you, from what you've watched and liked`;
