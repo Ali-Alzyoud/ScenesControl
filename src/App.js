@@ -61,11 +61,14 @@ const SESSION_ID = sessionStorage.getItem('__sessionId');
     const zoom = window.screen?.width ? window.innerWidth / window.screen.width : 1;
     root.style.setProperty('--app-overlay-inset', `${Math.ceil(64 * Math.max(1, zoom))}px`);
   };
-  // The app on a TV (or tablet): Android's WebView says "Mobile" only on phones. Its weak GPU gets
-  // a lighter Store (see html.tv-screen in FilterPickerLocal/style.css).
+  // The app on a TV: its weak GPU gets a lighter Store (see html.tv-screen in
+  // FilterPickerLocal/style.css). Told apart by having no touchscreen — the WebView's "Mobile"
+  // got it backwards both ways: a Galaxy Fold leaves it out (and lost its row snapping), the
+  // H96 Max TV box sends it.
   const markInApp = () => {
     root.classList.add('in-app');
-    if (!/\bMobile\b/.test(navigator.userAgent)) root.classList.add('tv-screen');
+    const touch = navigator.maxTouchPoints > 0 || window.matchMedia?.('(any-pointer: coarse)').matches;
+    if (!touch) root.classList.add('tv-screen');
     updateInset();
   };
   const refresh = () => { if (root.classList.contains('in-app')) updateInset(); };

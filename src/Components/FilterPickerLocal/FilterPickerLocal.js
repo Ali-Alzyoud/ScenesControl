@@ -1,6 +1,6 @@
 import { useEffect, useState, useCallback, useRef, useMemo } from 'react'
 import { MdHistory, MdCast, MdCastConnected } from 'react-icons/md'
-import { MdFilterAlt, MdClose, MdSync, MdArrowUpward, MdArrowDownward, MdShuffle, MdFileDownload, MdPlaylistAdd, MdAdd, MdRemove, MdVisibility, MdVisibilityOff, MdSubtitles, MdFilterAltOff } from 'react-icons/md'
+import { MdFilterAlt, MdClose, MdSync, MdArrowUpward, MdArrowDownward, MdShuffle, MdFileDownload, MdPlaylistAdd, MdAdd, MdRemove, MdVisibility, MdVisibilityOff, MdSubtitles, MdFilterAltOff, MdRecommend } from 'react-icons/md'
 import FileRecord from './FileRecordLocal'
 import { createPortal } from 'react-dom'
 import AIChat from '../AIChat/AIChat'
@@ -36,6 +36,7 @@ const FAVORITES_TAB = '__favorites__';
 
 // How many titles the Random button picks.
 const RANDOM_COUNT = 10;
+const SUGGEST_COUNT = 5;
 
 // Recent searches (this device), shown in the dropdown while the search box is empty.
 const RECENT_SEARCHES_KEY = 'recentSearches';
@@ -152,6 +153,9 @@ function FilterPicker({
             else localStorage.removeItem('randomPicks');
         } catch {}
     }, [randomPicks]);
+    // What filled randomPicks: 'random', or 'suggest' (picked for this user, see pickSuggested).
+    const [picksKind, setPicksKind] = useState(() => localStorage.getItem('picksKind') || 'random');
+    useEffect(() => { localStorage.setItem('picksKind', picksKind); }, [picksKind]);
     // Genre bubbles above the cards: the selected tab's IMDb genres ({ [folder]: [{ name, count }] })
     // and the one filtering the list (applied server-side, so it covers the whole tab).
     const [genre, setGenre] = useState(null);
@@ -1785,6 +1789,8 @@ function FilterPicker({
     browseViewRef.current = castMode && mirrorOn && selectedFolder ? {
         tab: selectedFolder, q: filterText, sortBy, sortAsc, genre, language, decade,
         unfiltered: unfilteredOnly, title: episodePanel?.title || '', picked,
+        // Random or suggested picks shown instead of the tab: just their folders.
+        picks: randomPicks ? randomPicks.map(i => i.folder) : null, picksKind,
     } : null;
     const sendView = () => { if (browseViewRef.current) sendBrowse({ ...browseViewRef.current, ...scrollPosRef.current }); };
     useEffect(() => {
@@ -1799,7 +1805,7 @@ function FilterPicker({
     useEffect(() => {
         sendView();
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [castMode, mirrorOn, selectedFolder, filterText, sortBy, sortAsc, genre, language, decade, unfilteredOnly, episodePanel, picked]);
+    }, [castMode, mirrorOn, selectedFolder, filterText, sortBy, sortAsc, genre, language, decade, unfilteredOnly, episodePanel, picked, randomPicks, picksKind]);
     // Closing the Store (casting a title closes it too) stops the mirror.
     useEffect(() => () => { if (castMode && isMirrorOn()) sendBrowse(null); }, [castMode]);
     const toggleMirror = () => {
@@ -1823,6 +1829,47 @@ function FilterPicker({
     // This screen is showing a remote's Store: lighter cards (style.css), like on a TV.
     const followingRemote = !castMode && !!mirrored;
     const pickedFolder = castMode ? picked : (mirrored?.picked || '');
+    // Touch screens: CSS row snapping (.filter-files) often doesn't hold after a fling here — the
+    // cards' real heights only replace their placeholders as they come on screen, so the row
+    // being flung to moves under it. Once a scroll has fully come to rest, ease to the nearest
+    // row's top. Not on screens where snapping is off on purpose (a TV, or following a remote).
+    useEffect(() => {
+        const el = containerRef.current;
+        if (!el || followingRemote || !window.matchMedia('(pointer: coarse)').matches
+            || document.documentElement.classList.contains('tv-screen')) return;
+        let touching = false, timer = null;
+        const settle = () => {
+            timer = null;
+            if (touching || el.scrollTop < 30 || el.scrollTop >= el.scrollHeight - el.clientHeight - 1) return;
+            const top = el.getBoundingClientRect().top;
+            let best = null;
+            for (const card of el.querySelectorAll('.cards-grid [data-cardfolder]')) {
+                const off = card.getBoundingClientRect().top - top;
+                if (best === null || Math.abs(off) < Math.abs(best)) best = off;
+                if (off > el.clientHeight) break;
+            }
+            if (best !== null && Math.abs(best) >= 2) el.scrollTo({ top: el.scrollTop + best, behavior: 'smooth' });
+        };
+        // 'scrollend' where supported; otherwise a pause in scroll events stands in for it.
+        const later = (ms) => { clearTimeout(timer); timer = setTimeout(settle, ms); };
+        const onScroll = () => later('onscrollend' in window ? 600 : 150);
+        const onEnd = () => later(60);
+        const onTouchStart = () => { touching = true; clearTimeout(timer); };
+        const onTouchEnd = () => { touching = false; later(150); };
+        el.addEventListener('scroll', onScroll, { passive: true });
+        el.addEventListener('scrollend', onEnd);
+        el.addEventListener('touchstart', onTouchStart, { passive: true });
+        el.addEventListener('touchend', onTouchEnd, { passive: true });
+        el.addEventListener('touchcancel', onTouchEnd, { passive: true });
+        return () => {
+            clearTimeout(timer);
+            el.removeEventListener('scroll', onScroll);
+            el.removeEventListener('scrollend', onEnd);
+            el.removeEventListener('touchstart', onTouchStart);
+            el.removeEventListener('touchend', onTouchEnd);
+            el.removeEventListener('touchcancel', onTouchEnd);
+        };
+    }, [followingRemote]);
     // The card the remote picked is brought on screen, even if it's below the top card.
     const pickRevealed = useRef('');
     useEffect(() => {
@@ -1834,6 +1881,7 @@ function FilterPicker({
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [castMode, pickedFolder, displayItems]);
     const mirrorScrolled = useRef('');
+    const mirrorPicksLoading = useRef(''); // the picks (folders, one per line) being fetched for the remote
     // Updates come a few times a second: each is eased into over about that long, instead of
     // jumping, and a newer one takes over from wherever the last one had got to. Once they stop,
     // the list settles with a row's top at the top, like the remote's own (row-snapping) list —
@@ -1884,7 +1932,30 @@ function FilterPicker({
         set(language, m.language || null, setLanguage);
         set(decade, m.decade || null, setDecade);
         set(unfilteredOnly, !!m.unfiltered, setUnfilteredOnly);
-        if (randomPicks) { setRandomPicks(null); changed = true; }
+        // The remote's random/suggested picks: loaded by folder (once per set), else none.
+        const wantPicks = Array.isArray(m.picks) ? m.picks.join('\n') : '';
+        const havePicks = randomPicks ? randomPicks.map(i => i.folder).join('\n') : '';
+        if (wantPicks !== havePicks) {
+            changed = true;
+            if (!wantPicks) setRandomPicks(null);
+            else if (mirrorPicksLoading.current !== wantPicks) {
+                mirrorPicksLoading.current = wantPicks;
+                const params = new URLSearchParams();
+                m.picks.forEach(f => params.append('f', f));
+                authFetch(`${apiUrl}/items?${params.toString()}`)
+                    .then(r => (r.ok ? r.json() : null))
+                    .then(data => {
+                        if (mirrorPicksLoading.current !== wantPicks) return; // a newer set came meanwhile
+                        mirrorPicksLoading.current = '';
+                        if (!data?.items?.length) return;
+                        setPicksKind(m.picksKind === 'suggest' ? 'suggest' : 'random');
+                        setRandomPicks(data.items);
+                    })
+                    .catch(() => { if (mirrorPicksLoading.current === wantPicks) mirrorPicksLoading.current = ''; });
+            }
+        } else if (wantPicks && picksKind !== (m.picksKind === 'suggest' ? 'suggest' : 'random')) {
+            setPicksKind(m.picksKind === 'suggest' ? 'suggest' : 'random');
+        }
         if (changed) { mirrorScrolled.current = ''; return; }
         if ((episodePanel?.title || '') !== (m.title || '')) {
             const item = m.title && displayItems.find(i => i.folder === m.title);
@@ -1923,14 +1994,16 @@ function FilterPicker({
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [mirrored, castMode, allTabs, selectedFolder, filtersFor, displayItems, tabItems, searchResults]);
 
-    const pickRandom = async () => {
-        // Clicking again while picks are shown re-rolls them; the ✕ beside the button clears.
+    // Random picks, or picks suggested from this user's favourites and watch history (server:
+    // /files/suggest). Both come from what the list is filtered to right now: the search results
+    // while searching, else the tab narrowed to the selected genre/language. Clicking again while
+    // they're shown gives another set; the ✕ beside the buttons clears them. Extra candidates are
+    // asked for so hiding already-downloaded ones (as the list does) still leaves enough.
+    const fetchPicks = async (kind) => {
         if (!selectedFolder && !isSearching) return;
+        const n = kind === 'suggest' ? SUGGEST_COUNT : RANDOM_COUNT;
         try {
-            // Picks come from what the list is filtered to right now: the search results while
-            // searching, else the tab narrowed to the selected genre/language. Extra candidates are asked
-            // for so hiding already-downloaded ones (as the list does) still leaves RANDOM_COUNT.
-            const params = new URLSearchParams({ count: String(RANDOM_COUNT * 3) });
+            const params = new URLSearchParams({ count: String(n * 3) });
             if (isSearching) params.set('q', filterText);
             else {
                 params.set('folder', selectedFolder);
@@ -1939,12 +2012,15 @@ function FilterPicker({
                 if (unfilteredOnly) params.set('unfiltered', '1');
                 if (decade) params.set('decade', decade);
             }
-            const res = await authFetch(`${apiUrl}/random?${params.toString()}`);
+            const res = await authFetch(`${apiUrl}/${kind === 'suggest' ? 'suggest' : 'random'}?${params.toString()}`);
             if (!res.ok) return;
             const data = await res.json();
-            setRandomPicks(withoutDownloaded(data.items || []).slice(0, RANDOM_COUNT));
+            setPicksKind(kind);
+            setRandomPicks(withoutDownloaded(data.items || []).slice(0, n));
         } catch (e) { console.error(e); }
     };
+    const pickRandom = () => fetchPicks('random');
+    const pickSuggested = () => fetchPicks('suggest');
 
     return (
         <div className={`filters-container${followingRemote ? ' filters-container--mirrored' : ''}`} onClick={close}>
@@ -2026,10 +2102,20 @@ function FilterPicker({
                         aria-label={sortAsc ? 'Sorted ascending' : 'Sorted descending'}>
                         {sortAsc ? <MdArrowUpward /> : <MdArrowDownward />}
                     </button>
-                    <button className={`filters-toolbar-btn ${randomPicks ? 'filters-toolbar-btn--active' : ''}`} onClick={pickRandom} title={randomPicks ? `Another ${RANDOM_COUNT} random picks` : `${RANDOM_COUNT} random picks`}>
-                        <MdShuffle />
-                        {randomPicks ? 'Shuffle again' : `Random ${RANDOM_COUNT}`}
-                    </button>
+                    {(() => {
+                        const randomOn = !!randomPicks && picksKind !== 'suggest';
+                        const suggestOn = !!randomPicks && picksKind === 'suggest';
+                        const randomTitle = randomOn ? `Another ${RANDOM_COUNT} random picks` : `${RANDOM_COUNT} random picks`;
+                        const suggestTitle = suggestOn ? `${SUGGEST_COUNT} more picked for you` : `${SUGGEST_COUNT} picked for you, from what you've watched and liked`;
+                        return (<>
+                            <button className={`filters-toolbar-btn filters-icon-btn ${randomOn ? 'filters-toolbar-btn--active' : ''}`} onClick={pickRandom} title={randomTitle} aria-label={randomTitle}>
+                                <MdShuffle />
+                            </button>
+                            <button className={`filters-toolbar-btn filters-icon-btn ${suggestOn ? 'filters-toolbar-btn--active' : ''}`} onClick={pickSuggested} title={suggestTitle} aria-label={suggestTitle}>
+                                <MdRecommend />
+                            </button>
+                        </>);
+                    })()}
                     <button
                         className={`filters-toolbar-btn ${showTagFilters ? 'filters-toolbar-btn--active' : ''}`}
                         onClick={toggleTagFilters}
@@ -2041,13 +2127,13 @@ function FilterPicker({
                     </button>
                     {anyNarrowing && (
                         <button className="filters-toolbar-btn" onClick={clearAll}
-                            title="Clear the search, all filters and random picks">
+                            title="Clear the search, all filters and picks">
                             <MdFilterAltOff />
                             Clear all
                         </button>
                     )}
                     {randomPicks && (
-                        <button className="filters-toolbar-btn filters-random-clear" onClick={() => setRandomPicks(null)} title="Clear random picks" aria-label="Clear random picks">
+                        <button className="filters-toolbar-btn filters-random-clear" onClick={() => setRandomPicks(null)} title="Clear the picks" aria-label="Clear the picks">
                             <MdClose />
                         </button>
                     )}
