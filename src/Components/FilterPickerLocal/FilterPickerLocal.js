@@ -1624,8 +1624,57 @@ function FilterPicker({
         return Math.abs(els[index - 1].getBoundingClientRect().top - els[index].getBoundingClientRect().top) > 4;
     };
 
+    // A selected card's buttons, reached with the D-pad: Left/Right between them, OK presses one
+    // (by hand: the TV app's keys are synthetic events, which never activate a button), Up/Down
+    // or Back go back to the cards.
+    const cardButtons = (folder) => {
+        const card = [...(containerRef.current?.querySelectorAll('.cards-grid [data-cardfolder]') || [])].find(c => c.dataset.cardfolder === folder);
+        return card ? [...card.querySelectorAll('.file-record2-star, .file-record2-actions button')] : [];
+    };
+    const handleCardButtonKey = (e) => {
+        const buttons = cardButtons(picked);
+        const i = buttons.indexOf(e.target);
+        if (i < 0) return false;
+        e.preventDefault();
+        e.stopPropagation();
+        if (e.key === 'ArrowRight') buttons[Math.min(buttons.length - 1, i + 1)].focus();
+        else if (e.key === 'ArrowLeft') buttons[Math.max(0, i - 1)].focus();
+        else if (e.key === 'Enter') { if (!e.repeat) e.target.click(); }
+        else if (e.key === 'ArrowUp' || e.key === 'ArrowDown' || e.key === 'Escape') {
+            if (e.key === 'Escape') setPicked('');
+            containerRef.current?.focus();
+        }
+        return true;
+    };
+    // OK on a card: a short press opens it, held (OK_HOLD_MS) selects it and goes to its buttons.
+    // Told apart on release — real keyboards, and TV app builds that forward OK's release
+    // (window.__scOkKeyUp); older builds send key presses only, so OK just opens there.
+    const OK_HOLD_MS = 500;
+    const okHold = useRef(null);
+    const holdOk = (index) => {
+        clearTimeout(okHold.current?.timer);
+        const item = displayItems[index];
+        const timer = setTimeout(() => {
+            okHold.current = { done: true };
+            const selecting = picked !== item.folder;
+            togglePick(item.folder);
+            if (selecting) setTimeout(() => cardButtons(item.folder)[0]?.focus(), 0);
+        }, OK_HOLD_MS);
+        okHold.current = { timer, item };
+    };
+    const handleKeyUp = (e) => {
+        if (e.key !== 'Enter' || !okHold.current) return;
+        const hold = okHold.current;
+        okHold.current = null;
+        if (hold.done) return;
+        clearTimeout(hold.timer);
+        openItem(hold.item);
+    };
+    useEffect(() => () => clearTimeout(okHold.current?.timer), []);
+
     const handleKeyDown = (e) => {
         if (e.target.tagName === 'INPUT') return;
+        if (e.target.tagName === 'BUTTON' && handleCardButtonKey(e)) return;
         const count = displayItems.length;
         if (e.key === 'ArrowLeft' && (count === 0 || focusedIndex <= 0 || startsRow(focusedIndex))) {
             // From the first column (or an empty folder) Left goes to the folder list.
@@ -1667,10 +1716,13 @@ function FilterPicker({
                 break;
             }
             case 'Enter':
-                if (focusedIndex >= 0) openItem(displayItems[focusedIndex]);
+                if (focusedIndex < 0 || e.repeat) break;
+                if (e.isTrusted || window.__scOkKeyUp) holdOk(focusedIndex);
+                else openItem(displayItems[focusedIndex]);
                 break;
             case 'Escape':
-                close();
+                if (picked) setPicked(''); // Back clears the selection first
+                else close();
                 break;
             case '[':
                 e.preventDefault();
@@ -1767,7 +1819,8 @@ function FilterPicker({
     // rows) and how many cards that row holds (cols). Kept in a ref and sent straight from the
     // scroll handler, so scrolling doesn't re-render the whole Store.
     const scrollPosRef = useRef({ anchor: '', frac: 0, cols: 1 });
-    // A card long-pressed on the remote, outlined on both (again to clear it).
+    // The card selected by a long press (again to clear it): only it shows its buttons. On a
+    // remote it's outlined on the TV too.
     const [picked, setPicked] = useState('');
     const togglePick = (folder) => setPicked(p => (p === folder ? '' : folder));
     const readScrollPos = () => {
@@ -1828,7 +1881,9 @@ function FilterPicker({
     }, [castMode]);
     // This screen is showing a remote's Store: lighter cards (style.css), like on a TV.
     const followingRemote = !castMode && !!mirrored;
-    const pickedFolder = castMode ? picked : (mirrored?.picked || '');
+    // The selected card (long press; its buttons show only then): on a screen following a remote,
+    // the one selected there.
+    const pickedFolder = followingRemote ? (mirrored?.picked || '') : picked;
     // Touch screens: CSS row snapping (.filter-files) often doesn't hold after a fling here — the
     // cards' real heights only replace their placeholders as they come on screen, so the row
     // being flung to moves under it. Once a scroll has fully come to rest, ease to the nearest
@@ -2416,7 +2471,7 @@ function FilterPicker({
                 {moving && <div className="ytdlp-moving-banner"><MdSync className="spinning" /> Moving…</div>}
 
                 {/* Cards grid */}
-                <div className="filter-files" ref={containerRef} tabIndex={0} onScroll={handleScroll} onKeyDown={handleKeyDown} style={moving ? { opacity: 0.5, pointerEvents: 'none' } : undefined}>
+                <div className="filter-files" ref={containerRef} tabIndex={0} onScroll={handleScroll} onKeyDown={handleKeyDown} onKeyUp={handleKeyUp} style={moving ? { opacity: 0.5, pointerEvents: 'none' } : undefined}>
                     <div className="cards-grid" style={{ '--card-size': `${cardSize}px` }}>
                         {displayItems.map((item, cardIndex) => withDecadeHeading(item, cardIndex, (() => {
                             const isFocused = focusedIndex === cardIndex;
@@ -2443,7 +2498,7 @@ function FilterPicker({
                                         folderKey={item.folder}
                                         translated={item.files.some(f => f.type === 'SRT' && (f.arabic || isArabicSubtitleName(f.name)))}
                                         picked={pickedFolder === item.folder}
-                                        onLongPress={castMode ? () => togglePick(item.folder) : undefined}
+                                        onLongPress={() => togglePick(item.folder)}
                                         imdbFile={item.files.find(f => f.type === 'MEDIA')?.name}
                                         onAskAI={() => setAiItem(item)}
                                         onImdb={() => openImdb(item.folder, item.files.find(f => f.type === 'MEDIA')?.name)}
@@ -2479,7 +2534,7 @@ function FilterPicker({
                                         folderKey={item.folder}
                                         translated={item.files.some(f => f.type === 'SRT' && (f.arabic || isArabicSubtitleName(f.name)))}
                                         picked={pickedFolder === item.folder}
-                                        onLongPress={castMode ? () => togglePick(item.folder) : undefined}
+                                        onLongPress={() => togglePick(item.folder)}
                                         imdbFile={item.files.find(f => f.type === 'MEDIA')?.name}
                                         onAskAI={() => setAiItem(item)}
                                         onImdb={() => openImdb(item.folder, item.files.find(f => f.type === 'MEDIA')?.name)}
@@ -2523,7 +2578,7 @@ function FilterPicker({
                                         folderKey={item.folder}
                                         translated={item.files.some(f => f.type === 'SRT' && (f.arabic || isArabicSubtitleName(f.name)))}
                                         picked={pickedFolder === item.folder}
-                                        onLongPress={castMode ? () => togglePick(item.folder) : undefined}
+                                        onLongPress={() => togglePick(item.folder)}
                                         imdbFile={item.files.find(f => f.type === 'MEDIA')?.name}
                                         onAskAI={() => setAiItem(item)}
                                         onImdb={() => openImdb(item.folder, item.files.find(f => f.type === 'MEDIA')?.name)}

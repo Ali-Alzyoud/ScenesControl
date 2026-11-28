@@ -511,16 +511,21 @@
     gap: 6px;
 }
 
+/* A card's buttons show only once it's selected — long press (right-click with a mouse; on a
+   TV, hold OK) — so the grid stays just posters and titles. */
 .file-record2-actions {
-    display: grid;
+    display: none;
     grid-template-columns: repeat(2, 1fr);
     gap: 4px;
-    opacity: 0;
-    transition: opacity 0.15s;
 }
-.file-record2--focused .file-record2-actions,
-.file-record2:hover .file-record2-actions {
-    opacity: 1;
+.file-record2--picked .file-record2-actions {
+    display: grid;
+}
+/* Reached with the D-pad (FilterPickerLocal handleCardButtonKey). */
+.file-record2-action-btn:focus,
+.file-record2-star:focus {
+    outline: 2px solid #f5c518;
+    outline-offset: 1px;
 }
 
 .file-record2-action-btn {
@@ -1028,10 +1033,6 @@
     font-family: monospace;
 }
 
-/* No hover on touch screens (phones, TV remotes' touch pads): always show the card buttons. */
-@media (hover: none) {
-    .file-record2-actions { opacity: 1; }
-}
 
 .file-record2-ai-btn { color: #b8a8ff !important; }
 

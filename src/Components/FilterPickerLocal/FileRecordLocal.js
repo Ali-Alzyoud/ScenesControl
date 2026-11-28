@@ -48,8 +48,9 @@ function FileRecord({ imgSrc, title, filter, isMultiEpisode, episodeCount, hasPr
         if (e.key === 'Escape') setEditing(false);
     };
 
-    // Long press (a remote's "point at this on the TV"): held still for LONG_PRESS_MS. The click
-    // that follows the finger lifting is swallowed, so it doesn't also open the title.
+    // Long press: selects the card (its buttons show only then; on a remote it's also outlined on
+    // the TV) — held still for LONG_PRESS_MS. The click that follows the finger lifting is
+    // swallowed, so it doesn't also open the title. Right-click does the same with a mouse.
     const press = useRef(null);
     const longPressed = useRef(false);
     const endPress = () => { if (press.current) { clearTimeout(press.current.timer); press.current = null; } };
@@ -74,6 +75,7 @@ function FileRecord({ imgSrc, title, filter, isMultiEpisode, episodeCount, hasPr
         onPointerUp: endPress,
         onPointerCancel: endPress,
         onPointerLeave: endPress,
+        onContextMenu: (e) => { e.preventDefault(); endPress(); onLongPress(); },
     } : {};
     const onCardClick = (e) => {
         if (longPressed.current) { longPressed.current = false; e.stopPropagation(); return; }
