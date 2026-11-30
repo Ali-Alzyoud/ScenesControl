@@ -1,0 +1,86 @@
+.share-overlay {
+    position: fixed; inset: 0; z-index: 3000;
+    background: rgba(5, 5, 12, .72);
+    display: flex; align-items: flex-start; justify-content: center;
+    padding: 5vh 12px; overflow-y: auto;
+}
+.share-dialog {
+    width: 100%; max-width: 560px;
+    background: #14141f; border: 1px solid #3a3a55; border-radius: 14px;
+    padding: 16px 18px 18px; color: #d8d8ee; text-align: left;
+    box-shadow: 0 20px 60px rgba(0, 0, 0, .5);
+}
+.share-head { display: flex; align-items: center; justify-content: space-between; }
+.share-head h2 { margin: 0; font-size: 18px; display: flex; align-items: center; gap: 8px; color: #fff; }
+.share-section { margin-top: 16px; }
+.share-section h3 { margin: 0 0 8px; font-size: 13px; font-weight: 600; color: #9090bb; text-transform: uppercase; letter-spacing: .04em; }
+.share-dim { color: #8686a6; font-size: 12.5px; margin: 0; }
+
+.share-dialog input, .share-dialog select {
+    width: 100%; background: #0e0e1a; color: #e8e8f6;
+    border: 1px solid #3a3a55; border-radius: 8px; padding: 8px 10px; font-size: 14px;
+}
+.share-dialog input:focus, .share-dialog select:focus { outline: none; border-color: #6c63ff; }
+
+.share-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+.share-chip {
+    display: inline-flex; align-items: center; gap: 4px;
+    background: #6c63ff2a; border: 1px solid #6c63ff88; color: #c9c4ff;
+    border-radius: 16px; padding: 3px 4px 3px 10px; font-size: 13px; max-width: 100%;
+}
+.share-chip button { background: none; border: 0; color: inherit; cursor: pointer; display: flex; padding: 2px; }
+
+.share-search { position: relative; }
+.share-results {
+    list-style: none; margin: 4px 0 0; padding: 4px; max-height: 260px; overflow-y: auto;
+    background: #0e0e1a; border: 1px solid #3a3a55; border-radius: 8px;
+}
+.share-results button {
+    width: 100%; display: flex; align-items: center; gap: 8px; text-align: left;
+    background: none; border: 0; color: #e0e0f2; padding: 7px 8px; border-radius: 6px; cursor: pointer; font-size: 14px;
+}
+.share-results button:hover:not(:disabled), .share-results button:focus-visible { background: #23233a; outline: none; }
+.share-results button:disabled { color: #7a7aa0; cursor: default; }
+.share-results span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.share-results small { color: #7a7aa0; }
+
+.share-options { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.share-options label { display: flex; flex-direction: column; gap: 6px; font-size: 13px; color: #9090bb; }
+.share-label-field { grid-column: 1 / -1; }
+
+.share-error { margin-top: 12px; color: #ff8a8a; font-size: 13px; }
+.share-create {
+    margin-top: 14px; width: 100%; padding: 10px; border-radius: 9px; cursor: pointer;
+    background: #6c63ff; border: 0; color: #fff; font-size: 15px; font-weight: 600;
+}
+.share-create:disabled { background: #2e2e48; color: #7a7aa0; cursor: default; }
+
+.share-created { display: flex; gap: 6px; margin-top: 10px; }
+.share-created input { flex: 1; color: #c9c4ff; }
+
+.share-icon-btn {
+    flex: none; display: inline-flex; align-items: center; justify-content: center;
+    width: 36px; height: 36px; border-radius: 8px; cursor: pointer; font-size: 18px;
+    background: #1e1e30; border: 1px solid #3a3a55; color: #b0b0d8;
+}
+.share-icon-btn:hover { border-color: #6c63ff; color: #fff; }
+
+.share-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.share-list li {
+    display: flex; align-items: center; gap: 6px;
+    background: #1a1a2a; border: 1px solid #2c2c44; border-radius: 9px; padding: 8px 8px 8px 12px;
+}
+.share-list-main { flex: 1; min-width: 0; }
+.share-list-title { font-size: 14px; color: #ececfa; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.share-expired { opacity: .55; }
+.share-off-btn {
+    flex: none; display: inline-flex; align-items: center; gap: 4px; height: 36px; padding: 0 10px;
+    border-radius: 8px; cursor: pointer; font-size: 13px;
+    background: #2a1a22; border: 1px solid #5a2c3a; color: #ff9aa8;
+}
+.share-off-btn--confirm { background: #c0394f; border-color: #c0394f; color: #fff; }
+
+@media (max-width: 480px) {
+    .share-options { grid-template-columns: 1fr; }
+    .share-off-btn { padding: 0 8px; }
+}

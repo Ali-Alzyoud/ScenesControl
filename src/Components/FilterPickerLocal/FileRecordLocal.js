@@ -53,19 +53,27 @@ function FileRecord({ imgSrc, title, filter, isMultiEpisode, episodeCount, hasPr
     // swallowed, so it doesn't also open the title. Right-click does the same with a mouse.
     const press = useRef(null);
     const longPressed = useRef(false);
+    // One long press, once: on a phone the browser also fires contextmenu for it (≈ the same
+    // moment as the timer), and both toggling flipped the selection straight back.
+    const lastFired = useRef(0);
+    const pointerType = useRef('');
+    const fire = () => {
+        const now = Date.now();
+        if (now - lastFired.current < 800) return;
+        lastFired.current = now;
+        longPressed.current = true;
+        navigator.vibrate?.(30);
+        onLongPress();
+    };
     const endPress = () => { if (press.current) { clearTimeout(press.current.timer); press.current = null; } };
     useEffect(() => endPress, []);
     const pressHandlers = onLongPress ? {
         onPointerDown: (e) => {
+            pointerType.current = e.pointerType;
             if (e.button > 0) return;
             endPress();
             longPressed.current = false;
-            const timer = setTimeout(() => {
-                press.current = null;
-                longPressed.current = true;
-                navigator.vibrate?.(30);
-                onLongPress();
-            }, LONG_PRESS_MS);
+            const timer = setTimeout(() => { press.current = null; fire(); }, LONG_PRESS_MS);
             press.current = { timer, x: e.clientX, y: e.clientY };
         },
         onPointerMove: (e) => {
@@ -75,7 +83,13 @@ function FileRecord({ imgSrc, title, filter, isMultiEpisode, episodeCount, hasPr
         onPointerUp: endPress,
         onPointerCancel: endPress,
         onPointerLeave: endPress,
-        onContextMenu: (e) => { e.preventDefault(); endPress(); onLongPress(); },
+        onContextMenu: (e) => {
+            e.preventDefault();
+            endPress();
+            fire();
+            // A mouse's right-click has no click after it to swallow (a finger lifting does).
+            if (pointerType.current === 'mouse') longPressed.current = false;
+        },
     } : {};
     const onCardClick = (e) => {
         if (longPressed.current) { longPressed.current = false; e.stopPropagation(); return; }

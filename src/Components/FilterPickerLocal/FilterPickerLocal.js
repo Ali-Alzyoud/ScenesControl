@@ -1,9 +1,10 @@
 import { useEffect, useState, useCallback, useRef, useMemo } from 'react'
 import { MdHistory, MdCast, MdCastConnected } from 'react-icons/md'
-import { MdFilterAlt, MdClose, MdSync, MdArrowUpward, MdArrowDownward, MdShuffle, MdFileDownload, MdPlaylistAdd, MdAdd, MdRemove, MdVisibility, MdVisibilityOff, MdSubtitles, MdFilterAltOff, MdRecommend } from 'react-icons/md'
+import { MdFilterAlt, MdClose, MdSync, MdArrowUpward, MdArrowDownward, MdShuffle, MdFileDownload, MdPlaylistAdd, MdAdd, MdRemove, MdVisibility, MdVisibilityOff, MdSubtitles, MdFilterAltOff, MdRecommend, MdShare } from 'react-icons/md'
 import FileRecord from './FileRecordLocal'
 import { createPortal } from 'react-dom'
 import AIChat from '../AIChat/AIChat'
+import ShareDialog from '../ShareDialog/ShareDialog'
 import AutoFilterJobs from '../AutoFilter/AutoFilterJobs'
 import { openImdb } from '../../common/imdb'
 import { titleImage } from '../../common/posters'
@@ -1822,6 +1823,7 @@ function FilterPicker({
     // The card selected by a long press (again to clear it): only it shows its buttons. On a
     // remote it's outlined on the TV too.
     const [picked, setPicked] = useState('');
+    const [shareOpen, setShareOpen] = useState(false);
     const togglePick = (folder) => setPicked(p => (p === folder ? '' : folder));
     const readScrollPos = () => {
         const el = containerRef.current;
@@ -1884,6 +1886,9 @@ function FilterPicker({
     // The selected card (long press; its buttons show only then): on a screen following a remote,
     // the one selected there.
     const pickedFolder = followingRemote ? (mirrored?.picked || '') : picked;
+    // Cards drag onto folders (admins) with a mouse only: on a touch screen the browser starts that
+    // drag on a long press — the poster lifting off under the finger — which is the selection here.
+    const canDragCards = isAdmin && !window.matchMedia('(pointer: coarse)').matches;
     // Touch screens: CSS row snapping (.filter-files) often doesn't hold after a fling here — the
     // cards' real heights only replace their placeholders as they come on screen, so the row
     // being flung to moves under it. Once a scroll has fully come to rest, ease to the nearest
@@ -2171,6 +2176,12 @@ function FilterPicker({
                             <button className={`filters-toolbar-btn filters-icon-btn ${suggestOn ? 'filters-toolbar-btn--active' : ''}`} onClick={pickSuggested} title={suggestTitle} aria-label={suggestTitle}>
                                 <MdRecommend />
                             </button>
+                            {isAdmin && !isController() && (
+                                <button className="filters-toolbar-btn filters-icon-btn" onClick={() => setShareOpen(true)}
+                                    title="Share titles with a link" aria-label="Share titles with a link">
+                                    <MdShare />
+                                </button>
+                            )}
                         </>);
                     })()}
                     <button
@@ -2492,7 +2503,7 @@ function FilterPicker({
                                         onRename={isAdmin ? newName => renameFolder(item, newName) : undefined}
                                         onDownload={isAdmin ? () => { setDownloadUrl(''); setShowDownload(item.folder); } : undefined}
                                         onDelete={isAdmin ? () => deleteFolder(item) : undefined}
-                                        draggable={isAdmin}
+                                        draggable={canDragCards}
                                         onDragStart={isAdmin ? e => { e.dataTransfer.setData('text/plain', item.folder); dragItem.current = item.folder;} : undefined}
                                         dropTarget={isAdmin && cardDragOver === item.folder}
                                         folderKey={item.folder}
@@ -2528,7 +2539,7 @@ function FilterPicker({
                                         onRename={isAdmin ? newName => renameFolder(item, newName) : undefined}
                                         onDownload={isAdmin ? () => { setDownloadUrl(''); setShowDownload(item.folder); } : undefined}
                                         onDelete={isAdmin ? () => deleteFolder(item) : undefined}
-                                        draggable={isAdmin}
+                                        draggable={canDragCards}
                                         onDragStart={isAdmin ? e => { e.dataTransfer.setData('text/plain', item.folder); dragItem.current = item.folder;} : undefined}
                                         dropTarget={isAdmin && cardDragOver === item.folder}
                                         folderKey={item.folder}
@@ -2572,7 +2583,7 @@ function FilterPicker({
                                         onGenerateSubtitles={isAdmin && videoFile ? () => generateSubtitles([`${item.folder}/${videoFile.name}`]) : undefined}
                                         aiFilterProgress={isAdmin ? filterProgressFor(item.folder) : null}
                                         onDelete={isAdmin ? () => deleteFolder(item) : undefined}
-                                        draggable={isAdmin}
+                                        draggable={canDragCards}
                                         onDragStart={isAdmin ? e => { e.dataTransfer.setData('text/plain', item.folder); dragItem.current = item.folder;} : undefined}
                                         dropTarget={isAdmin && cardDragOver === item.folder}
                                         folderKey={item.folder}
@@ -2771,6 +2782,10 @@ function FilterPicker({
                         jobs={shownFilterJobs}
                         onDismiss={() => setDismissedJobs(new Set(filterJobs.map(j => j.id)))}
                     />
+                )}
+                {shareOpen && createPortal(
+                    <ShareDialog domain={localStorage.getItem('domain')} initialFolders={pickedFolder ? [pickedFolder] : []} onClose={() => setShareOpen(false)} />,
+                    document.body
                 )}
                 {aiItem && createPortal(
                     <AIChat domain={localStorage.getItem('domain')} item={aiItem} onClose={() => setAiItem(null)} onChanged={resync} />,
