@@ -29,6 +29,7 @@ import StorageHelper from '../../Helpers/StorageHelper'
 import { authFetch, getToken, clearAuth, isController } from '../../common/auth'
 import { SCREEN_EFFECT_EVENT, screenEffects } from './screenEffects'
 import { getStreamMode, setStreamMode } from '../../common/streamMode'
+import { isShareMode, shareSubtitlesFor } from '../../common/share'
 import { SUBTITLE_COLORS, clampFontSize, clampOpacity } from '../../common/subtitleStyle'
 import { sanitizeConfigPatch } from '../../common/playerConfig'
 import { getTtsEnabled, setTtsEnabled, getTtsPrefs, setTtsPrefs, ttsState } from '../../common/tts'
@@ -118,6 +119,7 @@ const subtitleBaseName = (url) => {
 
 export const findSubtitlesForVideo = async (videoSrc) => {
     const domain = localStorage.getItem('domain');
+    if (isShareMode()) return shareSubtitlesFor(libraryPath(videoSrc, domain));
     const token = getToken();
     if (!domain || !videoSrc || !token) return [];
     // The video URL can name the same backend by another address than this device's domain (the

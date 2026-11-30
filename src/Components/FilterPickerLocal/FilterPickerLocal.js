@@ -87,7 +87,8 @@ export const openContent = ({ video, srt, filter, image }) => {
         }).catch(() => {});
     }
 
-    let str = window.location.origin + '#/'
+    // This page's own path: '/' in the app, '/s/<token>' on a share link (Next/Previous there).
+    let str = window.location.origin + window.location.pathname + '#/'
         + btoa(encodeURIComponent(video)) + '/'
         + btoa(encodeURIComponent(srt ? (srt) : '')) + '/'
         + btoa(encodeURIComponent(filter ? (filter) : ''));
@@ -2176,10 +2177,10 @@ function FilterPicker({
                             <button className={`filters-toolbar-btn filters-icon-btn ${suggestOn ? 'filters-toolbar-btn--active' : ''}`} onClick={pickSuggested} title={suggestTitle} aria-label={suggestTitle}>
                                 <MdRecommend />
                             </button>
-                            {isAdmin && !isController() && (
-                                <button className="filters-toolbar-btn filters-icon-btn" onClick={() => setShareOpen(true)}
-                                    title="Share titles with a link" aria-label="Share titles with a link">
+                            {isAdmin && (
+                                <button className="filters-toolbar-btn" onClick={() => setShareOpen(true)} title="Share titles with a link">
                                     <MdShare />
+                                    Share
                                 </button>
                             )}
                         </>);
