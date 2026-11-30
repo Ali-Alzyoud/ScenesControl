@@ -16,6 +16,7 @@ import { exitPseudoFullscreen } from "./remoteFullscreen";
 import Hls from "hls.js";
 import { getStreamMode, hlsUrlFor, onOwnServer, STREAM_MODE_EVENT } from "../../common/streamMode";
 import { debugLog } from "../../common/auth";
+import { isShareMode } from "../../common/share";
 
 const debounce = (func1, func, delay) => {
   let inDebounce;
@@ -276,7 +277,16 @@ class VideoPlayer extends React.PureComponent {
     if (document.fullscreenElement) {
       document.exitFullscreen();
     } else {
-      this.player.current.parentElement.requestFullscreen();
+      // iPhones can't put anything but a bare <video> in fullscreen (which would drop the
+      // subtitles and scene blurs drawn over it): fill the page instead.
+      const el = this.player.current.parentElement;
+      const pseudo = () => document.body.classList.add('rc-pseudo-fullscreen');
+      const req = el.requestFullscreen?.();
+      if (!req) pseudo();
+      else req.then(() => {
+        // A phone opening a share link: watch it sideways.
+        if (isShareMode() && window.matchMedia('(pointer: coarse)').matches) window.screen.orientation?.lock?.('landscape').catch(() => {});
+      }, pseudo);
     }
   };
 

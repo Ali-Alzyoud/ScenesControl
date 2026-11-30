@@ -23,7 +23,64 @@
 .share-view-bar label { display: flex; align-items: center; gap: 8px; color: #9090bb; font-size: 13px; }
 
 .share-view-episodes { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 8px; padding: 0 16px 20px; max-width: 1200px; width: 100%; margin: 0 auto; box-sizing: border-box; }
-.share-view-episodes button { text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.share-view-episodes button { text-align: start; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .share-view-episodes button.current { border-color: #f5c518; color: #f5c518; }
 
 @media (max-width: 520px) { .share-view-until { display: none; } }
+
+/* Subtitles use the video's whole width (the player's own box is only half of it wide, which
+   wrapped lines early on phones), and sit lower on a small picture. */
+.share-view .subtitlecontainer { width: max-content; max-width: 94%; bottom: min(80px, 14%); }
+
+/* Subtitle size (VideoSRT uses it on share links): about 6.5% of the picture's height — a 16:9
+   video fitting the width is 9/16 of the screen's width tall — 15–40px. */
+.share-view { --share-sub-size: clamp(15px, min(6.5vh, 3.7vw), 40px); }
+/* A phone held upright: the player is much taller than the picture, which sits in its middle, so
+   the subtitles go on the picture's lower part (not in the black band below, over the seek bar),
+   and a little bigger than the picture's height alone would give. */
+@media (orientation: portrait) and (max-width: 700px) {
+    .share-view { --share-sub-size: clamp(16px, 4.6vw, 30px); }
+    .share-view .subtitlecontainer { bottom: max(18px, calc(50% - 28.125vw + 18px)); }
+}
+
+/* ---- phones ---- */
+
+.share-view-now { flex: 1; min-width: 0; }
+.share-view-now > div { text-align: start; }
+.share-view-now-title { color: #fff; font-size: 16px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.share-view-now-ep { color: #9090bb; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.share-view-bar { align-items: center; padding: 0 16px; max-width: 1200px; width: 100%; margin: 10px auto; box-sizing: border-box; }
+
+/* Phones have volume buttons: no on-screen volume slider. */
+@media (pointer: coarse) {
+    .share-view .controls-volume { display: none; }
+}
+
+/* A small player (phone upright, or sideways but not fullscreen): one row of big buttons, a slim
+   seek bar, no speed chips. The player's own sizes are inline styles, hence !important. */
+@media (max-width: 700px), (max-height: 500px) {
+    .share-view .speed-presets { display: none; }
+    .share-view .main-controls { display: flex; align-items: center; gap: 22px; white-space: nowrap; }
+    /* -5s / +5s (the 3rd and 5th): -10s / +10s are enough on a phone. */
+    .share-view .main-controls > :nth-child(3), .share-view .main-controls > :nth-child(5) { display: none; }
+    .share-view .main-controls .controls { width: 34px; height: 34px; margin: 0; }
+    .share-view #btn_play { width: 54px !important; height: 54px !important; margin-top: 0 !important; }
+    .share-view .seekbar { bottom: 46px !important; height: 8px !important; }
+    .share-view .seekbar > div:last-of-type { height: 8px !important; }
+    .share-view .seekbar > div:last-of-type > div { width: 22px !important; height: 22px !important; top: -7px !important; margin-left: -11px !important; }
+    .share-view p.controltime { bottom: 10px; font-size: 12.5px; }
+    .share-view #subtitle-picker-toggle, .share-view #full-screen { width: 32px !important; height: 32px !important; bottom: 8px !important; }
+    .share-view #subtitle-picker-toggle { right: 44px !important; }
+}
+
+/* Phone upright: the player is as tall as a 16:9 picture (not the whole screen), so the controls
+   sit on the picture and the episodes show below it. */
+@media (orientation: portrait) and (max-width: 700px) {
+    .share-view .App-player-active { flex: none; min-height: 0; height: 56.25vw; }
+    .share-view .playercontainer { width: 100%; }
+    .share-view-head { padding: 8px 12px; }
+    .share-view-head h1 { font-size: 15px; }
+    .share-view-bar { padding: 0 12px; }
+    .share-view-episodes { grid-template-columns: 1fr; padding: 0 12px 24px; gap: 6px; }
+    .share-view-episodes button { padding: 11px 14px; font-size: 14px; }
+}

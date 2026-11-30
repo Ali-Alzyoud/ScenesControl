@@ -2,7 +2,12 @@ import React, { Fragment, useMemo } from 'react'
 import parser from  'html-react-parser'
 
 import { connect } from "react-redux";
+import { isShareMode } from '../../common/share';
 import { selectTime, selectSubtitle, getSubtitleAtTime, getFontConfig, getSyncConfig, getSubtitleSyncAtTime } from '../../redux/selectors';
+
+// On a share link (opened mostly on phones, with no way to change the size there) the subtitles
+// follow the screen's size instead of the fixed default — see --share-sub-size in ShareView.css.
+const SHARE_FONT_SIZE = 'var(--share-sub-size, 40px)';
 
 let style = {
     color: 'white',
@@ -16,7 +21,7 @@ function VideoSRT({ subtitle, subtitleDelay, subtitleSlope, time, fontSize, font
         return {
             ...style,
             backgroundColor: 'rgba(0,0,0,'+ fontTransparency +')',
-            fontSize : fontSize + 'px',
+            fontSize : isShareMode() ? SHARE_FONT_SIZE : fontSize + 'px',
             color: fontColor || 'white',
         }
     }, [fontTransparency, fontSize, fontColor]);
@@ -25,7 +30,7 @@ function VideoSRT({ subtitle, subtitleDelay, subtitleSlope, time, fontSize, font
         return {
             ...style,
             backgroundColor: 'rgba(128,0,0,'+ fontTransparency +')',
-            fontSize : fontSize + 'px'
+            fontSize : isShareMode() ? SHARE_FONT_SIZE : fontSize + 'px'
         }
     }, [fontTransparency, fontSize]);
     return (

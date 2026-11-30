@@ -8,7 +8,6 @@
 import { useEffect, useState, useMemo } from 'react';
 import { useDispatch, useSelector } from 'react-redux';
 import { Player } from '../Player';
-import NowPlayingTitle from '../NowPlayingTitle/NowPlayingTitle';
 import SrtClass from '../../common/SrtClass';
 import { SceneGuideClass } from '../../common/SceneGuide';
 import StorageHelper from '../../Helpers/StorageHelper';
@@ -146,7 +145,7 @@ export default function ShareView() {
                     {info.items.map(item => (
                         <button key={item.folder} className="share-view-title" onClick={() => openEpisode(item, Math.min(Number(localStorage.getItem(`shareEp:${item.folder}`)) || 0, item.videos.length - 1))}>
                             <div className="share-view-poster" style={{ backgroundImage: `url("${item.image ? shareFileUrl('static', `${item.folder}/${item.image}`) : `${window.location.origin}/poster?folder=${encodeURIComponent(item.folder)}&token=${SHARE_TOKEN}`}")` }} />
-                            <div className="share-view-name">{item.title}</div>
+                            <div className="share-view-name" dir="auto">{item.title}</div>
                             <div className="share-view-meta">{item.videos.length > 1 ? `${item.videos.length} episodes` : 'Movie'}</div>
                         </button>
                     ))}
@@ -163,8 +162,11 @@ export default function ShareView() {
                 <div className={videoName ? 'App-player-active' : undefined} style={{ width: '100%', margin: '0 auto' }}>
                     <Player />
                 </div>
-                {videoName && <NowPlayingTitle videoName={videoName} />}
                 <div className="share-view-bar">
+                    <div className="share-view-now">
+                        <div className="share-view-now-title" dir="auto">{item.title}</div>
+                        {item.videos.length > 1 && <div className="share-view-now-ep" dir="auto">{item.videos[index].name}</div>}
+                    </div>
                     {info.qualities.length > 1 && (
                         <label>Quality
                             <select value={fromMode(mode)} onChange={e => pickQuality(e.target.value)}>
@@ -176,7 +178,7 @@ export default function ShareView() {
                 {item.videos.length > 1 && (
                     <div className="share-view-episodes">
                         {item.videos.map((v, i) => (
-                            <button key={v.path} className={i === index ? 'current' : ''} onClick={() => i !== index && openEpisode(item, i)} title={v.name}>{v.name}</button>
+                            <button key={v.path} dir="auto" className={i === index ? 'current' : ''} onClick={() => i !== index && openEpisode(item, i)} title={v.name}>{v.name}</button>
                         ))}
                     </div>
                 )}
