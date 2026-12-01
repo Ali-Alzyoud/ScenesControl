@@ -3,7 +3,7 @@
 // link always goes through the remote address (the tunnel), so it works outside the house. The
 // same dialog lists the links made so far, each of which can be turned off at once.
 import { useEffect, useRef, useState, useCallback } from 'react';
-import { MdClose, MdContentCopy, MdShare, MdAdd, MdLinkOff, MdCheck } from 'react-icons/md';
+import { MdClose, MdContentCopy, MdShare, MdAdd, MdLinkOff, MdCheck, MdArrowBack, MdRefresh, MdPeople, MdPlace } from 'react-icons/md';
 import { authFetch } from '../../common/auth';
 import './ShareDialog.css';
 
@@ -35,6 +35,95 @@ const timeLeft = (ms) => {
     return `${Math.round(h / 24)} days`;
 };
 
+const ago = (t) => {
+    const s = Math.round((Date.now() - t) / 1000);
+    if (s < 60) return 'just now';
+    if (s < 3600) return `${Math.round(s / 60)} min ago`;
+    if (s < 86400) return `${Math.round(s / 3600)} h ago`;
+    return `${Math.round(s / 86400)} days ago`;
+};
+const when = (t) => new Date(t).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
+
+// One link's details: who opened it (the name they typed), on what, how often, what they watched
+// last, and every IP address they came from with its location.
+function ShareDetails({ api, id, onBack, copy, copied }) {
+    const [share, setShare] = useState(null);
+    const [error, setError] = useState('');
+    const load = useCallback(async () => {
+        setError('');
+        try {
+            const res = await authFetch(`${api}/shares/${id}`);
+            const data = await res.json();
+            if (!res.ok) throw new Error(data.error);
+            setShare(data.share);
+        } catch (err) { setError(err.message === 'Not found' ? 'This link no longer exists' : 'Could not load the details'); }
+    }, [api, id]);
+    useEffect(() => { load(); }, [load]);
+
+    const now = Date.now();
+    const active = share && share.active && share.expiresAt > now;
+    return (
+        <>
+            <div className="share-head">
+                <h2>
+                    <button className="share-icon-btn" onClick={onBack} aria-label="Back to the links"><MdArrowBack /></button>
+                    <span className="share-detail-title">{share ? (share.label || share.titles.map(t => t.title).join(', ')) : 'Link details'}</span>
+                </h2>
+                <button className="share-icon-btn" onClick={load} title="Refresh"><MdRefresh /></button>
+            </div>
+            {error && <div className="share-error">{error}</div>}
+            {!share ? (!error && <p className="share-dim" style={{ marginTop: 14 }}>Loading…</p>) : (
+                <>
+                    <section className="share-section">
+                        <div className="share-created" style={{ marginTop: 0 }}>
+                            <input readOnly value={share.url} onFocus={e => e.target.select()} />
+                            <button className="share-icon-btn" onClick={() => copy(share)} title="Copy link">
+                                {copied === share.id ? <MdCheck /> : <MdContentCopy />}
+                            </button>
+                        </div>
+                        <dl className="share-facts">
+                            {share.label && <><dt>Titles</dt><dd>{share.titles.map(t => t.title).join(', ')}</dd></>}
+                            <dt>Quality</dt><dd>{qualityLabel(share.quality)}</dd>
+                            <dt>Created</dt><dd>{when(share.createdAt)}{share.createdBy ? ` by ${share.createdBy}` : ''}</dd>
+                            <dt>{active ? 'Expires' : 'Expired'}</dt><dd>{when(share.expiresAt)}{active ? ` (${timeLeft(share.expiresAt - now)} left)` : ''}</dd>
+                            <dt>Opened</dt><dd>{share.views ? `${share.views}× by ${share.visitors.length} ${share.visitors.length === 1 ? 'person' : 'people'}` : 'Not yet'}</dd>
+                        </dl>
+                    </section>
+                    <section className="share-section">
+                        <h3>Who opened it</h3>
+                        {share.visitors.length === 0 ? <p className="share-dim">Nobody has opened this link yet.</p> : (
+                            <ul className="share-visitors">
+                                {share.visitors.map(v => (
+                                    <li key={v.id}>
+                                        <div className="share-visitor-head">
+                                            <span className="share-visitor-name" dir="auto">{v.name || 'No name given'}</span>
+                                            <span className="share-dim">{ago(v.lastSeen)}</span>
+                                        </div>
+                                        <div className="share-dim">
+                                            {v.device} · opened {v.opens}× · first {when(v.firstSeen)}
+                                        </div>
+                                        {v.watched && <div className="share-visitor-watched" dir="auto">Last watched: {v.watched}</div>}
+                                        <ul className="share-ips">
+                                            {v.ips.map(x => (
+                                                <li key={x.ip}>
+                                                    <MdPlace />
+                                                    <code>{x.ip}</code>
+                                                    <span>{x.location || 'Unknown location'}</span>
+                                                    {v.ips.length > 1 && <small>{ago(x.lastSeen)}</small>}
+                                                </li>
+                                            ))}
+                                        </ul>
+                                    </li>
+                                ))}
+                            </ul>
+                        )}
+                    </section>
+                </>
+            )}
+        </>
+    );
+}
+
 async function copyText(text) {
     try { await navigator.clipboard.writeText(text); return true; } catch {}
     try {
@@ -62,6 +151,7 @@ export default function ShareDialog({ domain, initialFolders = [], onClose }) {
     const [shares, setShares] = useState(null);
     const [copied, setCopied] = useState('');
     const [confirmOff, setConfirmOff] = useState('');
+    const [detail, setDetail] = useState('');
     const searchRef = useRef(null);
 
     const loadShares = useCallback(async () => {
@@ -151,6 +241,10 @@ export default function ShareDialog({ domain, initialFolders = [], onClose }) {
     return (
         <div className="share-overlay" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
             <div className="share-dialog" role="dialog" aria-label="Share titles">
+                {detail ? (
+                    <ShareDetails api={api} id={detail} copy={copy} copied={copied}
+                        onBack={() => { setDetail(''); loadShares(); }} />
+                ) : (<>
                 <div className="share-head">
                     <h2><MdShare /> Share</h2>
                     <button className="share-icon-btn" onClick={onClose} aria-label="Close"><MdClose /></button>
@@ -232,14 +326,14 @@ export default function ShareDialog({ domain, initialFolders = [], onClose }) {
                                     const active = s.active && s.expiresAt > now;
                                     return (
                                         <li key={s.id} className={active ? '' : 'share-expired'}>
-                                            <div className="share-list-main">
+                                            <button className="share-list-main" onClick={() => setDetail(s.id)} title="Who opened it, from where">
                                                 <div className="share-list-title">{s.label || s.titles.map(t => t.title).join(', ')}</div>
                                                 <div className="share-dim">
                                                     {s.label && <>{s.titles.map(t => t.title).join(', ')} · </>}
                                                     {qualityLabel(s.quality)} · {active ? `${timeLeft(s.expiresAt - now)} left` : 'Expired'}
-                                                    {' · '}{s.views ? `opened ${s.views}×` : 'not opened yet'}
+                                                    {' · '}{s.views ? <><MdPeople className="share-inline-icon" /> {s.visitorCount || 0} · opened {s.views}×</> : 'not opened yet'}
                                                 </div>
-                                            </div>
+                                            </button>
                                             {active && (
                                                 <button className="share-icon-btn" onClick={() => copy(s)} title="Copy link">
                                                     {copied === s.id ? <MdCheck /> : <MdContentCopy />}
@@ -259,6 +353,7 @@ export default function ShareDialog({ domain, initialFolders = [], onClose }) {
                             </ul>
                         )}
                 </section>
+                </>)}
             </div>
         </div>
     );

@@ -3,6 +3,15 @@
 .share-view-message { display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; padding: 20px; color: #9090bb; }
 .share-view-message h2 { color: #fff; margin: 0 0 8px; }
 
+.share-view-name-form { display: flex; flex-direction: column; gap: 10px; width: 100%; max-width: 340px; text-align: start; }
+.share-view-name-form h2 { text-align: center; margin-bottom: 14px; }
+.share-view-name-form label { color: #c0c0e0; font-size: 15px; }
+.share-view-name-form input { background: #14141f; color: #fff; border: 1px solid #3a3a55; border-radius: 10px; padding: 12px 14px; font-size: 17px; }
+.share-view-name-form input:focus { outline: none; border-color: #6c63ff; }
+.share-view-name-form button { background: #6c63ff; color: #fff; border: 0; border-radius: 10px; padding: 12px; font-size: 16px; font-weight: 600; cursor: pointer; }
+.share-view-name-form button:disabled { background: #2e2e48; color: #7a7aa0; cursor: default; }
+.share-view-name-form p { color: #7a7aa0; font-size: 12.5px; margin: 2px 0 0; text-align: center; }
+
 .share-view-head { display: flex; align-items: center; gap: 12px; padding: 10px 16px; border-bottom: 1px solid #23233a; flex: none; text-align: left; }
 .share-view-head h1 { flex: 1; min-width: 0; margin: 0; font-size: 17px; font-weight: 600; color: #fff; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .share-view-until { color: #8686a6; font-size: 12.5px; white-space: nowrap; }

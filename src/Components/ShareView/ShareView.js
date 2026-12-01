@@ -20,6 +20,18 @@ import './ShareView.css';
 
 const QUALITY_LABEL = { direct: 'Original', 1080: '1080p', 720: '720p', 540: '540p', 480: '480p', 360: '360p' };
 const CHOICE_KEY = 'shareQualityChoice'; // the quality the viewer picked themselves, if any
+const NAME_KEY = 'shareViewerName';
+const VIEWER_KEY = 'shareViewerId';
+// This browser's id, so repeat opens count as the same person (shown in the share's details).
+const viewerId = () => {
+    let id = localStorage.getItem(VIEWER_KEY);
+    if (!id || !/^[A-Za-z0-9_-]{8,64}$/.test(id)) {
+        const bytes = crypto.getRandomValues(new Uint8Array(12));
+        id = Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('');
+        localStorage.setItem(VIEWER_KEY, id);
+    }
+    return id;
+};
 const toMode = (q) => (q === 'direct' ? 'direct' : `hls-${q}`);
 const fromMode = (m) => (m === 'direct' ? 'direct' : String(m).replace(/^hls-/, ''));
 
@@ -60,6 +72,8 @@ export default function ShareView() {
     const [error, setError] = useState(null);
     const [mode, setMode] = useState(getStreamMode());
     const playing = useMemo(() => readHash(), []);
+    const [name, setName] = useState(() => localStorage.getItem(NAME_KEY) || '');
+    const [nameDraft, setNameDraft] = useState('');
 
     useEffect(() => {
         // This page's server is this site itself.
@@ -87,7 +101,7 @@ export default function ShareView() {
 
     // Load what the #fragment names into the player.
     useEffect(() => {
-        if (!info) return;
+        if (!info || !name) return;
         if (!current) {
             // Nothing (valid) chosen yet: a single shared movie/series starts on its own.
             if (info.items.length === 1 && !playing.video) {
@@ -109,7 +123,31 @@ export default function ShareView() {
             dispatch(setFilterPath(filter));
             SceneGuideClass.ReadFile(filter).then(records => dispatch(setFilterItems(records))).catch(() => {});
         } else { dispatch(setFilterPath('')); dispatch(setFilterItems([])); }
-    }, [info, current, playing, dispatch]);
+    }, [info, current, playing, dispatch, name]);
+
+    // Tell the server who opened the link and what they're watching (the share's details list it).
+    // Not while a single title is about to open itself: that reload reports it.
+    useEffect(() => {
+        if (!info || !name) return;
+        if (!current && info.items.length === 1 && !playing.video) return;
+        const watched = current
+            ? [current.item.title, current.item.videos.length > 1 ? current.item.videos[current.index].name : ''].filter(Boolean).join(' — ')
+            : '';
+        fetch(`${window.location.origin}/s/${SHARE_TOKEN}/visit`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ viewer: viewerId(), name, watched }),
+            keepalive: true,
+        }).catch(() => {});
+    }, [info, current, playing, name]);
+
+    const saveName = (e) => {
+        e.preventDefault();
+        const n = nameDraft.trim().slice(0, 60);
+        if (!n) return;
+        localStorage.setItem(NAME_KEY, n);
+        setName(n);
+    };
 
     const pickQuality = (q) => {
         localStorage.setItem(CHOICE_KEY, q);
@@ -127,6 +165,21 @@ export default function ShareView() {
         return <div className="share-view share-view-message"><h2>{text[0]}</h2><p>{text[1]}</p></div>;
     }
     if (!info) return <div className="share-view share-view-message"><p>Loading…</p></div>;
+
+    if (!name) {
+        return (
+            <div className="share-view share-view-message">
+                <form className="share-view-name-form" onSubmit={saveName}>
+                    <h2>{info.label || 'Shared with you'}</h2>
+                    <label htmlFor="share-viewer-name">What's your name?</label>
+                    <input id="share-viewer-name" dir="auto" autoFocus autoComplete="name" maxLength={60}
+                        value={nameDraft} onChange={e => setNameDraft(e.target.value)} placeholder="Your name" />
+                    <button type="submit" disabled={!nameDraft.trim()}>Continue</button>
+                    <p>So whoever shared this link knows it's you.</p>
+                </form>
+            </div>
+        );
+    }
 
     const until = new Date(info.expiresAt).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
     const header = (

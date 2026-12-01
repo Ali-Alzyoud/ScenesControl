@@ -70,7 +70,25 @@
     display: flex; align-items: center; gap: 6px;
     background: #1a1a2a; border: 1px solid #2c2c44; border-radius: 9px; padding: 8px 8px 8px 12px;
 }
-.share-list-main { flex: 1; min-width: 0; }
+.share-list-main { flex: 1; min-width: 0; background: none; border: 0; padding: 0; text-align: left; color: inherit; cursor: pointer; font: inherit; }
+.share-list-main:hover .share-list-title { color: #c9c4ff; text-decoration: underline; }
+.share-inline-icon { vertical-align: -2px; }
+
+.share-detail-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.share-head h2 { min-width: 0; }
+.share-facts { display: grid; grid-template-columns: auto 1fr; gap: 4px 14px; margin: 12px 0 0; font-size: 13.5px; }
+.share-facts dt { color: #8686a6; }
+.share-facts dd { margin: 0; color: #e0e0f2; min-width: 0; overflow-wrap: anywhere; }
+.share-visitors { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.share-visitors > li { background: #1a1a2a; border: 1px solid #2c2c44; border-radius: 9px; padding: 10px 12px; }
+.share-visitor-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+.share-visitor-name { font-size: 15px; font-weight: 600; color: #fff; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.share-visitor-watched { font-size: 13px; color: #c0c0e0; margin-top: 4px; text-align: start; }
+.share-ips { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.share-ips li { display: flex; align-items: center; gap: 6px; font-size: 13px; color: #d0d0ea; flex-wrap: wrap; }
+.share-ips svg { color: #6c63ff; flex: none; }
+.share-ips code { background: #0e0e1a; border: 1px solid #2c2c44; border-radius: 5px; padding: 1px 6px; font-size: 12.5px; user-select: all; }
+.share-ips small { color: #7a7aa0; }
 .share-list-title { font-size: 14px; color: #ececfa; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .share-expired { opacity: .55; }
 .share-off-btn {
