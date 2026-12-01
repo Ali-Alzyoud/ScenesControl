@@ -88,6 +88,7 @@
 .share-ips li { display: flex; align-items: center; gap: 6px; font-size: 13px; color: #d0d0ea; flex-wrap: wrap; }
 .share-ips svg { color: #6c63ff; flex: none; }
 .share-ips code { background: #0e0e1a; border: 1px solid #2c2c44; border-radius: 5px; padding: 1px 6px; font-size: 12.5px; user-select: all; }
+.share-ips a { color: #c9c4ff; }
 .share-ips small { color: #7a7aa0; }
 .share-list-title { font-size: 14px; color: #ececfa; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .share-expired { opacity: .55; }

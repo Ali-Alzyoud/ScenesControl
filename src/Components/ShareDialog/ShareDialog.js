@@ -108,7 +108,10 @@ function ShareDetails({ api, id, onBack, copy, copied }) {
                                                 <li key={x.ip}>
                                                     <MdPlace />
                                                     <code>{x.ip}</code>
-                                                    <span>{x.location || 'Unknown location'}</span>
+                                                    {x.ll ? (
+                                                        <a href={`https://www.openstreetmap.org/?mlat=${x.ll[0]}&mlon=${x.ll[1]}#map=11/${x.ll[0]}/${x.ll[1]}`}
+                                                            target="_blank" rel="noreferrer" title="Approximate area, on a map">{x.location || 'Unknown location'}</a>
+                                                    ) : <span>{x.location || 'Unknown location'}</span>}
                                                     {v.ips.length > 1 && <small>{ago(x.lastSeen)}</small>}
                                                 </li>
                                             ))}

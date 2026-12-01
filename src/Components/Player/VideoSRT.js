@@ -7,7 +7,8 @@ import { selectTime, selectSubtitle, getSubtitleAtTime, getFontConfig, getSyncCo
 
 // On a share link (opened mostly on phones, with no way to change the size there) the subtitles
 // follow the screen's size instead of the fixed default — see --share-sub-size in ShareView.css.
-const SHARE_FONT_SIZE = 'var(--share-sub-size, 40px)';
+// The size setting (quick menu, Settings) still scales it: 40 is the default.
+const shareFontSize = (size) => `calc(var(--share-sub-size, 40px) * ${(Number(size) || 40) / 40})`;
 
 let style = {
     color: 'white',
@@ -21,7 +22,7 @@ function VideoSRT({ subtitle, subtitleDelay, subtitleSlope, time, fontSize, font
         return {
             ...style,
             backgroundColor: 'rgba(0,0,0,'+ fontTransparency +')',
-            fontSize : isShareMode() ? SHARE_FONT_SIZE : fontSize + 'px',
+            fontSize : isShareMode() ? shareFontSize(fontSize) : fontSize + 'px',
             color: fontColor || 'white',
         }
     }, [fontTransparency, fontSize, fontColor]);
@@ -30,7 +31,7 @@ function VideoSRT({ subtitle, subtitleDelay, subtitleSlope, time, fontSize, font
         return {
             ...style,
             backgroundColor: 'rgba(128,0,0,'+ fontTransparency +')',
-            fontSize : isShareMode() ? SHARE_FONT_SIZE : fontSize + 'px'
+            fontSize : isShareMode() ? shareFontSize(fontSize) : fontSize + 'px'
         }
     }, [fontTransparency, fontSize]);
     return (

@@ -33,9 +33,11 @@ import { isShareMode, shareSubtitlesFor } from '../../common/share'
 import { SUBTITLE_COLORS, clampFontSize, clampOpacity } from '../../common/subtitleStyle'
 import { sanitizeConfigPatch } from '../../common/playerConfig'
 import { getTtsEnabled, setTtsEnabled, getTtsPrefs, setTtsPrefs, ttsState } from '../../common/tts'
-import { playablesOf, libraryPath, findTitleForVideo, retoken } from '../../common/episodes'
+import { playablesOf, libraryPath, findTitleForVideo, retoken, isArabicSubtitleName } from '../../common/episodes'
 import { toggleRemoteFullscreen, exitPseudoFullscreen, isRemoteFullscreen } from './remoteFullscreen'
 import { runSpeedTest, speedTestState } from '../../common/speedTest'
+import QuickMenu, { subtitleLabel } from './QuickMenu'
+import { MdVolumeOff, MdVolumeUp, MdBlurOn, MdBlurOff, MdVideoLibrary, MdFilterAlt, MdFilterAltOff, MdBrightness1, MdTimer, MdFormatSize } from 'react-icons/md'
 
 var styleControls = {
     width: '90%',
@@ -105,6 +107,20 @@ const KEY = {
 let PlayIcon = MdPlayArrow;
 
 const SPEED_PRESETS = [0.5, 1, 2, 3];
+
+// Subtitle sizes the quick menu steps through (fontConfig.size; 40 is the default).
+const SUB_SIZES = [{ size: 28, label: 'Small' }, { size: 40, label: 'Medium' }, { size: 52, label: 'Large' }, { size: 64, label: 'Extra large' }];
+const nearestSize = (size) => SUB_SIZES.reduce((best, s, i) => (Math.abs(s.size - size) < Math.abs(SUB_SIZES[best].size - size) ? i : best), 0);
+// "Arabic" / "English" when the file's name says so, else just "On" (the list shows the names).
+const subtitleLanguage = (name) => {
+    const base = subtitleLabel(name);
+    let decoded = base;
+    try { decoded = decodeURIComponent(base); } catch {}
+    if (isArabicSubtitleName(decoded) || /arabic|عربي/i.test(decoded)) return 'Arabic';
+    if (/(^|[._\s\-[(])(en|eng|english)([._\s\-\])]|$)/i.test(decoded.slice(-12)) || /english/i.test(decoded)) return 'English';
+    return 'On';
+};
+const delayLabel = (d) => (Math.abs(d) < 0.05 ? 'In sync' : `${Math.abs(d).toFixed(1)}s ${d > 0 ? 'later' : 'earlier'}`);
 
 // Subtitle files sitting in the same folder as the given video, as [{ name, url, path, size, time }]
 // (path: under the library, for deleting). Uses the
@@ -406,34 +422,82 @@ function VideoControls({ time,
     // video — an episode cast here from a phone (Store, History, AI) left this screen with no list,
     // or another title's, so Next/Prev did nothing. When the saved list doesn't contain what's
     // playing, it's rebuilt from the video's own title folder on the server.
+    // The episode list the playing video is in, and its place there: { list, index } or null.
+    const currentEpisodeList = async () => {
+        let list = null;
+        try { list = JSON.parse(localStorage.currentList); } catch {}
+        const current = libraryPath(videoSrcRef.current);
+        if (!current) return null;
+        let index = list?.videos?.findIndex(v => libraryPath(v) === current) ?? -1;
+        if (index < 0) {
+            const title = await findTitleForVideo(videoSrcRef.current);
+            if (!title) return null;
+            const episodes = playablesOf(localStorage.getItem('domain'), title);
+            list = { videos: episodes.map(e => e.video), srts: episodes.map(e => e.srt), filters: episodes.map(e => e.filter) };
+            index = list.videos.findIndex(v => libraryPath(v) === current);
+            if (index < 0) return null;
+        }
+        return { list, index };
+    };
+    const openEpisodeAt = (list, i) => {
+        if (!list?.videos || !(i >= 0 && i < list.videos.length)) return;
+        StorageHelper.saveToCurrentList({ ...list, index: i });
+        openContent({ video: retoken(list.videos[i]), srt: retoken(list.srts?.[i]), filter: retoken(list.filters?.[i]) });
+    };
     const openItemFromList = async (dir) => {
         try {
-            let list = null;
-            try { list = JSON.parse(localStorage.currentList); } catch {}
-            const current = libraryPath(videoSrcRef.current);
-            if (!current) {
+            if (!libraryPath(videoSrcRef.current)) {
                 // Nothing loaded (Play pressed on an empty player): reopen the saved list's item.
-                const i = Number(localStorage.currentListIndex) + dir;
-                if (!list?.videos || !(i >= 0 && i < list.videos.length)) return;
-                StorageHelper.saveToCurrentList({ ...list, index: i });
-                openContent({ video: retoken(list.videos[i]), srt: retoken(list.srts?.[i]), filter: retoken(list.filters?.[i]) });
+                let list = null;
+                try { list = JSON.parse(localStorage.currentList); } catch {}
+                openEpisodeAt(list, Number(localStorage.currentListIndex) + dir);
                 return;
             }
-            let index = list?.videos?.findIndex(v => libraryPath(v) === current) ?? -1;
-            if (index < 0) {
-                const title = await findTitleForVideo(videoSrcRef.current);
-                if (!title) return;
-                const episodes = playablesOf(localStorage.getItem('domain'), title);
-                list = { videos: episodes.map(e => e.video), srts: episodes.map(e => e.srt), filters: episodes.map(e => e.filter) };
-                index = list.videos.findIndex(v => libraryPath(v) === current);
-                if (index < 0) return;
-            }
-            const next = index + dir;
-            if (next < 0 || next >= list.videos.length) return;
-            StorageHelper.saveToCurrentList({ ...list, index: next });
-            openContent({ video: retoken(list.videos[next]), srt: retoken(list.srts?.[next]), filter: retoken(list.filters?.[next]) });
+            const found = await currentEpisodeList();
+            if (found) openEpisodeAt(found.list, found.index + dir);
         } catch (ex) { console.error('[next/prev]', ex); }
     }
+
+    // Quick menu (QuickMenu.js): Down while a video plays fullscreen. Its list of episodes is kept here so
+    // picking one opens it from the same list.
+    const [quickMenuOpen, setQuickMenuOpen] = useState(false);
+    const [quickBlur, setQuickBlur] = useState(false);
+    const [quickBlack, setQuickBlack] = useState(false);
+    const [quickEps, setQuickEps] = useState(null);   // { list, index, names } of the playing series
+    const [quickSubs, setQuickSubs] = useState(null); // subtitles for the video, null while loading
+    const modalOpenRef = useRef(modalOpen);
+    modalOpenRef.current = modalOpen;
+    useEffect(() => {
+        if (quickMenuOpen) return; // the menu takes the keys while it's open
+        const onKey = (e) => {
+            if (e.key !== 'ArrowDown' && e.keyCode !== 40) return;
+            // Only in fullscreen (real, or the CSS kind on iPhone/TV): outside it Down does nothing.
+            if (!videoSrcRef.current || !isRemoteFullscreen() || Utils.hasActiveInput() || modalOpenRef.current) return;
+            e.preventDefault();
+            e.stopImmediatePropagation();
+            setQuickBlur(!!screenEffects.blur);
+            setQuickBlack(!!screenEffects.black);
+            setQuickSubs(null);
+            setQuickMenuOpen(true);
+            const src = videoSrcRef.current;
+            findSubtitlesForVideo(src).then(list => { if (videoSrcRef.current === src) setQuickSubs(list); }).catch(() => setQuickSubs([]));
+            currentEpisodeList().then(found => {
+                if (videoSrcRef.current !== src) return;
+                const name = (v) => { const n = String(libraryPath(v) || v).split('/').pop().replace(/\.[^.]+$/, ''); try { return decodeURIComponent(n); } catch { return n; } };
+                setQuickEps(found ? { ...found, names: found.list.videos.map(name) } : null);
+            }).catch(() => setQuickEps(null));
+        };
+        window.addEventListener('keydown', onKey, true);
+        return () => window.removeEventListener('keydown', onKey, true);
+    }, [quickMenuOpen]);
+    // Leaving fullscreen closes it.
+    useEffect(() => {
+        if (!quickMenuOpen) return;
+        const check = () => { if (!isRemoteFullscreen()) setQuickMenuOpen(false); };
+        document.addEventListener('fullscreenchange', check);
+        const id = setInterval(check, 500); // the CSS fullscreen has no event
+        return () => { document.removeEventListener('fullscreenchange', check); clearInterval(id); };
+    }, [quickMenuOpen]);
 
     // The poll above is set up once, so it reads the current video through a ref.
     const videoSrcRef = useRef(videoSrc);
@@ -683,6 +747,67 @@ function VideoControls({ time,
         return () => clearInterval(id);
     }, [videoSrc]);
 
+    // The quick menu's entries (QuickMenu.js), from the player's current state.
+    const quickItems = () => {
+        const hasFilter = (filterRecords || []).length > 0;
+        const filtersOn = hasFilter && !playerConfig?.ignoreFilters;
+        const series = quickEps && quickEps.names.length > 1;
+        const hasNext = series && quickEps.index < quickEps.names.length - 1;
+        const delay = syncConfig.subtitleDelay || 0;
+        const sizeAt = nearestSize(fontConfig.size || 40);
+        const setSize = (i) => setSubtitleStyle({ size: SUB_SIZES[Math.min(SUB_SIZES.length - 1, Math.max(0, i))].size });
+        const currentSub = (quickSubs || []).find(x => x.url === subtitleName);
+        return [
+            { key: 'mute', icon: volume === 0 ? <MdVolumeOff /> : <MdVolumeUp />, label: 'Mute', value: volume === 0 ? 'On' : 'Off', run: toggleRemoteMute },
+            {
+                key: 'blur', icon: quickBlur ? <MdBlurOn /> : <MdBlurOff />, label: 'Blur', value: quickBlur ? 'On' : 'Off',
+                run: () => { window.dispatchEvent(new CustomEvent(SCREEN_EFFECT_EVENT, { detail: { effect: 'blur' } })); setQuickBlur(b => !b); },
+            },
+            {
+                key: 'black', icon: <MdBrightness1 />, label: 'Black screen', value: quickBlack ? 'On' : 'Off',
+                run: () => { window.dispatchEvent(new CustomEvent(SCREEN_EFFECT_EVENT, { detail: { effect: 'black' } })); setQuickBlack(b => !b); },
+            },
+            {
+                key: 'filters', icon: filtersOn ? <MdFilterAlt /> : <MdFilterAltOff />, label: 'Scene filters',
+                value: !hasFilter ? 'None' : filtersOn ? 'On' : 'Off', disabled: !hasFilter,
+                run: () => dispatch(setPlayerConfig({ ignoreFilters: filtersOn })),
+            },
+            ...(hasNext ? [{
+                key: 'next', icon: <MdSkipNext />, label: 'Next episode', value: `${quickEps.index + 2} / ${quickEps.names.length}`,
+                run: () => { setQuickMenuOpen(false); openEpisodeAt(quickEps.list, quickEps.index + 1); },
+            }] : []),
+            ...(series ? [{ key: 'episodes', icon: <MdVideoLibrary />, label: 'Episodes', value: `${quickEps.index + 1} / ${quickEps.names.length}`, list: 'episodes' }] : []),
+            {
+                key: 'subtitles', icon: <MdSubtitles />, label: 'Subtitles', list: 'subtitles',
+                value: !subtitleName ? 'Off' : subtitleLanguage(currentSub ? currentSub.name : subtitleName),
+            },
+            {
+                key: 'timing', icon: <MdTimer />, label: 'Subtitle timing', value: delayLabel(delay), disabled: !subtitleName,
+                adjust: (dir) => shiftSubtitles(dir * 0.5), okHint: 'reset',
+                run: () => shiftSubtitles(-(latestRef.current.syncConfig.subtitleDelay || 0)),
+            },
+            {
+                key: 'size', icon: <MdFormatSize />, label: 'Subtitle size', value: SUB_SIZES[sizeAt].label,
+                adjust: (dir) => setSize(nearestSize(latestRef.current.fontConfig.size || 40) + dir), okHint: 'next size',
+                run: () => setSize((nearestSize(latestRef.current.fontConfig.size || 40) + 1) % SUB_SIZES.length),
+            },
+        ];
+    };
+    const quickMenu = quickMenuOpen && videoSrc && (
+        <QuickMenu
+            items={quickItems()}
+            onClose={() => setQuickMenuOpen(false)}
+            episodes={quickEps}
+            onPickEpisode={(i) => openEpisodeAt(quickEps?.list, i)}
+            subtitles={quickSubs}
+            currentSubtitle={subtitleName}
+            onPickSubtitle={(sub) => {
+                if (!sub) { dispatch(setSubtitle([])); dispatch(setSubtitleName('')); return; }
+                SrtClass.ReadFile(sub.url).then(records => { dispatch(setSubtitle(records)); dispatch(setSubtitleName(sub.url)); });
+            }}
+        />
+    );
+
     // Nothing loaded: just the play button (it opens the current list's first item) — a seekbar,
     // skip buttons and volume for no content are only noise.
     const hasContent = !!videoSrc;
@@ -731,6 +856,7 @@ function VideoControls({ time,
     return (
 
         <div ref={ref}>
+            {quickMenu}
             <div style={style}>
                 {onSpeedChange && videoSrc && (
                     <div className="speed-presets" onClick={e => e.stopPropagation()}>
