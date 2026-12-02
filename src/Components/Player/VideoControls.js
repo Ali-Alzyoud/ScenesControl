@@ -34,10 +34,10 @@ import { SUBTITLE_COLORS, clampFontSize, clampOpacity } from '../../common/subti
 import { sanitizeConfigPatch } from '../../common/playerConfig'
 import { getTtsEnabled, setTtsEnabled, getTtsPrefs, setTtsPrefs, ttsState } from '../../common/tts'
 import { playablesOf, libraryPath, findTitleForVideo, retoken, isArabicSubtitleName } from '../../common/episodes'
-import { toggleRemoteFullscreen, exitPseudoFullscreen, isRemoteFullscreen } from './remoteFullscreen'
+import { toggleRemoteFullscreen, exitPseudoFullscreen, isRemoteFullscreen, useRemoteFullscreen } from './remoteFullscreen'
 import { runSpeedTest, speedTestState } from '../../common/speedTest'
 import QuickMenu, { subtitleLabel } from './QuickMenu'
-import { MdVolumeOff, MdVolumeUp, MdBlurOn, MdBlurOff, MdVideoLibrary, MdFilterAlt, MdFilterAltOff, MdBrightness1, MdTimer, MdFormatSize } from 'react-icons/md'
+import { MdVolumeOff, MdVolumeUp, MdBlurOn, MdBlurOff, MdVideoLibrary, MdFilterAlt, MdFilterAltOff, MdBrightness1, MdTimer, MdFormatSize, MdTune } from 'react-icons/md'
 
 var styleControls = {
     width: '90%',
@@ -467,6 +467,23 @@ function VideoControls({ time,
     const [quickSubs, setQuickSubs] = useState(null); // subtitles for the video, null while loading
     const modalOpenRef = useRef(modalOpen);
     modalOpenRef.current = modalOpen;
+    const fullscreen = useRemoteFullscreen();
+    // Opened by Down or by the button beside the subtitles one.
+    const openQuickMenu = () => {
+        setQuickBlur(!!screenEffects.blur);
+        setQuickBlack(!!screenEffects.black);
+        setQuickSubs(null);
+        setQuickMenuOpen(true);
+        const src = videoSrcRef.current;
+        findSubtitlesForVideo(src).then(list => { if (videoSrcRef.current === src) setQuickSubs(list); }).catch(() => setQuickSubs([]));
+        currentEpisodeList().then(found => {
+            if (videoSrcRef.current !== src) return;
+            const name = (v) => { const n = String(libraryPath(v) || v).split('/').pop().replace(/\.[^.]+$/, ''); try { return decodeURIComponent(n); } catch { return n; } };
+            setQuickEps(found ? { ...found, names: found.list.videos.map(name) } : null);
+        }).catch(() => setQuickEps(null));
+    };
+    const openQuickMenuRef = useRef(openQuickMenu);
+    openQuickMenuRef.current = openQuickMenu;
     useEffect(() => {
         if (quickMenuOpen) return; // the menu takes the keys while it's open
         const onKey = (e) => {
@@ -475,17 +492,7 @@ function VideoControls({ time,
             if (!videoSrcRef.current || !isRemoteFullscreen() || Utils.hasActiveInput() || modalOpenRef.current) return;
             e.preventDefault();
             e.stopImmediatePropagation();
-            setQuickBlur(!!screenEffects.blur);
-            setQuickBlack(!!screenEffects.black);
-            setQuickSubs(null);
-            setQuickMenuOpen(true);
-            const src = videoSrcRef.current;
-            findSubtitlesForVideo(src).then(list => { if (videoSrcRef.current === src) setQuickSubs(list); }).catch(() => setQuickSubs([]));
-            currentEpisodeList().then(found => {
-                if (videoSrcRef.current !== src) return;
-                const name = (v) => { const n = String(libraryPath(v) || v).split('/').pop().replace(/\.[^.]+$/, ''); try { return decodeURIComponent(n); } catch { return n; } };
-                setQuickEps(found ? { ...found, names: found.list.videos.map(name) } : null);
-            }).catch(() => setQuickEps(null));
+            openQuickMenuRef.current();
         };
         window.addEventListener('keydown', onKey, true);
         return () => window.removeEventListener('keydown', onKey, true);
@@ -922,6 +929,27 @@ function VideoControls({ time,
                     onPointerEnter={() => { mousein("Button") }}
                     onPointerLeave={() => { mouseout("Button") }}
                 />
+                {fullscreen && (
+                    <MdTune
+                        id="quick-menu-toggle"
+                        title="Quick menu (↓)"
+                        style={{
+                            ...styleButton,
+                            width: '38px',
+                            height: '38px',
+                            bottom: '14px',
+                            position: 'absolute',
+                            right: '100px',
+                            color: quickMenuOpen ? '#6c63ff' : 'white',
+                            paintOrder: 'stroke fill',
+                            strokeWidth: '20px',
+                            stroke: 'black'
+                        }}
+                        onClick={(e) => { e.stopPropagation(); setShowSubtitlePicker(false); if (quickMenuOpen) setQuickMenuOpen(false); else openQuickMenu(); }}
+                        onPointerEnter={() => { mousein("Button") }}
+                        onPointerLeave={() => { mouseout("Button") }}
+                    />
+                )}
                 {showSubtitlePicker && (
                     <div className="subtitle-picker" onClick={e => e.stopPropagation()}>
                         {loadingSubs && <div className="subtitle-picker-item">Loading…</div>}

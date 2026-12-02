@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react';
 // Fullscreen requested from a remote. Browsers only allow the real Fullscreen API in response to
 // a key press or click on the page itself, and a command arriving from another device doesn't
 // count — so the page can't take over the whole monitor on its own. Instead:
@@ -81,3 +82,17 @@ const reportToApp = () => {
 };
 document.addEventListener('fullscreenchange', reportToApp);
 new MutationObserver(reportToApp).observe(document.body, { attributes: true, attributeFilter: ['class'] });
+
+// Whether either kind of fullscreen is on, kept up to date for rendering.
+export const useRemoteFullscreen = () => {
+    const [on, setOn] = useState(isRemoteFullscreen);
+    useEffect(() => {
+        const update = () => setOn(isRemoteFullscreen());
+        document.addEventListener('fullscreenchange', update);
+        const observer = new MutationObserver(update);
+        observer.observe(document.body, { attributes: true, attributeFilter: ['class'] });
+        update();
+        return () => { document.removeEventListener('fullscreenchange', update); observer.disconnect(); };
+    }, []);
+    return on;
+};
