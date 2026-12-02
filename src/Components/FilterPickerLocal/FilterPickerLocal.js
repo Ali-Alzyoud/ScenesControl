@@ -1,6 +1,6 @@
 import { useEffect, useState, useCallback, useRef, useMemo } from 'react'
 import { MdHistory, MdCast, MdCastConnected } from 'react-icons/md'
-import { MdFilterAlt, MdClose, MdSync, MdArrowUpward, MdArrowDownward, MdShuffle, MdFileDownload, MdPlaylistAdd, MdAdd, MdRemove, MdVisibility, MdVisibilityOff, MdSubtitles, MdFilterAltOff, MdRecommend, MdShare } from 'react-icons/md'
+import { MdFilterAlt, MdClose, MdSync, MdArrowUpward, MdArrowDownward, MdShuffle, MdFileDownload, MdPlaylistAdd, MdAdd, MdRemove, MdVisibility, MdVisibilityOff, MdSubtitles, MdFilterAltOff, MdRecommend, MdShare, MdMovie } from 'react-icons/md'
 import FileRecord from './FileRecordLocal'
 import { createPortal } from 'react-dom'
 import AIChat from '../AIChat/AIChat'
@@ -11,6 +11,7 @@ import { titleImage } from '../../common/posters'
 import { pairEpisodeFiles, isArabicSubtitleName } from '../../common/episodes'
 import { startAutoFilter, useAutoFilterJobs, isActive as isFilterJobActive } from '../AutoFilter/autoFilter'
 import { startTranscribe, useTranscribeJobs } from '../AutoFilter/transcribe'
+import { startConvert, useConvertJobs, isConvertible } from '../AutoFilter/convert'
 import { useTranslateJobs } from '../AutoFilter/translateJobs'
 import * as API from '../../common/API/API'
 import { authFetch, getUser, isController } from '../../common/auth'
@@ -67,7 +68,9 @@ function formatSyncDate(ts) {
     return `Synced ${d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}`;
 }
 
-export const openContent = ({ video, srt, filter, image }) => {
+// keepPage: load it into this page instead of reloading it — a reload always ends fullscreen, so
+// the player passes this when the next episode is picked while fullscreen.
+export const openContent = ({ video, srt, filter, image }, { keepPage = false } = {}) => {
     StorageHelper.addToWatchHistory({ videoPath: video, srtPath: srt, filterPath: filter, imagePath: image });
     if (filter) localStorage.setItem('currentFilterPath', filter);
     else localStorage.removeItem('currentFilterPath');
@@ -99,7 +102,9 @@ export const openContent = ({ video, srt, filter, image }) => {
     window.history.replaceState({}, '', str);
     // Picking something to watch starts it once it has loaded (VideoPlayer's onLoadedData).
     sessionStorage.setItem('rc_resume_play', '1');
-    window.location.reload();
+    // The app (and a share link's page) load whatever the #fragment names on hashchange.
+    if (keepPage) window.dispatchEvent(new HashChangeEvent('hashchange'));
+    else window.location.reload();
 }
 
 // Each tab's last filters ({ [tab]: { genre, language, unfiltered, decade } }), kept across visits.
@@ -1282,7 +1287,9 @@ function FilterPicker({
     const subtitleJobs = useTranscribeJobs(isAdmin ? autoFilterDomain : null, { onFinished: () => resync() });
     // …and so do subtitle translations (Subtitle Editor "Save", AI chat), which run on the server.
     const translateJobs = useTranslateJobs(isAdmin ? autoFilterDomain : null, { onFinished: () => resync() });
-    const filterJobs = [...filterOnlyJobs, ...subtitleJobs, ...translateJobs].sort((a, b) => a.createdAt - b.createdAt);
+    // …and MKV → MP4 conversions (not on the GPU queue, but shown in the same panel).
+    const convertJobs = useConvertJobs(isAdmin ? autoFilterDomain : null, { onFinished: () => resync() });
+    const filterJobs = [...filterOnlyJobs, ...subtitleJobs, ...translateJobs, ...convertJobs].sort((a, b) => a.createdAt - b.createdAt);
     const [dismissedJobs, setDismissedJobs] = useState(() => new Set());
     const shownFilterJobs = filterJobs.filter(j => !dismissedJobs.has(j.id));
     const filterProgressFor = (prefix) => {
@@ -1314,6 +1321,24 @@ function FilterPicker({
             }
         }
         if (skipped) alert.info(`${skipped} episode${skipped === 1 ? ' already has' : 's already have'} generated subtitles — skipped (use its own button to regenerate)`);
+        setDismissedJobs(new Set());
+    };
+
+    // MKV → MP4 for the given videos (paths under the library); anything already MP4 is left alone.
+    const convertToMp4 = async (videos) => {
+        const todo = videos.filter(isConvertible);
+        if (!todo.length) return;
+        const what = todo.length === 1 ? `"${todo[0].split('/').pop()}"` : `${todo.length} files`;
+        if (!window.confirm(`Convert ${what} to MP4?\n\nThe original is deleted once the new .mp4 is ready and checked. Usually a minute or two per file; longer when the video has to be re-encoded.`)) return;
+        let skipped = 0;
+        for (const v of todo) {
+            try {
+                if (!(await startConvert(autoFilterDomain, v))) skipped++;
+            } catch (e) {
+                alert.error(e.message);
+            }
+        }
+        if (skipped) alert.info(`${skipped} file${skipped === 1 ? ' already has' : 's already have'} an .mp4 of the same name — skipped`);
         setDismissedJobs(new Set());
     };
 
@@ -2536,6 +2561,7 @@ function FilterPicker({
                                         copy={() => openEpisodePanel({ title: item.folder, image, ...episodeListOf(item) })}
                                         onGenerateFilter={isAdmin ? () => generateFilter(item.files.filter(f => f.type === 'MEDIA').map(v => `${item.folder}/${v.name}`)) : undefined}
                                         onGenerateSubtitles={isAdmin ? () => generateSubtitles(item.files.filter(f => f.type === 'MEDIA').map(v => `${item.folder}/${v.name}`)) : undefined}
+                                        onConvert={isAdmin && item.files.some(f => f.type === 'MEDIA' && isConvertible(f.name)) ? () => convertToMp4(item.files.filter(f => f.type === 'MEDIA').map(v => `${item.folder}/${v.name}`)) : undefined}
                                         aiFilterProgress={isAdmin ? filterProgressFor(item.folder) : null}
                                         onRename={isAdmin ? newName => renameFolder(item, newName) : undefined}
                                         onDownload={isAdmin ? () => { setDownloadUrl(''); setShowDownload(item.folder); } : undefined}
@@ -2582,6 +2608,7 @@ function FilterPicker({
                                         onSearchSubtitle={isAdmin && videoFile ? () => openSubtitleSearch(item.folder, videoFile.name) : undefined}
                                         onGenerateFilter={isAdmin && videoFile ? () => generateFilter([`${item.folder}/${videoFile.name}`]) : undefined}
                                         onGenerateSubtitles={isAdmin && videoFile ? () => generateSubtitles([`${item.folder}/${videoFile.name}`]) : undefined}
+                                        onConvert={isAdmin && videoFile && isConvertible(videoFile.name) ? () => convertToMp4([`${item.folder}/${videoFile.name}`]) : undefined}
                                         aiFilterProgress={isAdmin ? filterProgressFor(item.folder) : null}
                                         onDelete={isAdmin ? () => deleteFolder(item) : undefined}
                                         draggable={canDragCards}
@@ -2639,6 +2666,12 @@ function FilterPicker({
                                         <MdSubtitles /> Subtitles all
                                     </button>
                                 )}
+                                {isAdmin && episodePanel.names?.some(isConvertible) && (
+                                    <button className="episode-panel-filter-all" title="Convert every .mkv/.avi/.mov episode to MP4"
+                                        onClick={() => convertToMp4(episodePanel.names.map(n => `${episodePanel.title}/${n}`))}>
+                                        <MdMovie /> MP4 all
+                                    </button>
+                                )}
                                 <button className="episode-panel-close" onClick={closeEpisodePanel}>
                                     <MdClose />
                                 </button>
@@ -2678,6 +2711,13 @@ function FilterPicker({
                                                     ? <span className="episode-ai-progress" title="AI is working on this episode">AI {Math.round(p * 100)}%</span>
                                                     : (
                                                         <>
+                                                            {isConvertible(episodePanel.names[index]) && (
+                                                                <button className="episode-filter-btn episode-convert-btn"
+                                                                    title="Convert to MP4"
+                                                                    onClick={e => { e.stopPropagation(); convertToMp4([epPath]); }}>
+                                                                    MP4
+                                                                </button>
+                                                            )}
                                                             <button className="episode-filter-btn"
                                                                 title="Generate subtitles (AI speech transcription)"
                                                                 onClick={e => { e.stopPropagation(); generateSubtitles([epPath]); }}>

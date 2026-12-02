@@ -1,0 +1,25 @@
+/* Bottom-right card, sized in vmin so it reads from the sofa on a TV. */
+.next-episode {
+    position: absolute; right: 3vmin; bottom: 14vmin; z-index: 290;
+    width: min(90vw, max(300px, 40vmin));
+    padding: 1em 1.1em; border-radius: 14px;
+    background: rgba(16, 16, 28, .94); border: 1px solid #3a3a55;
+    box-shadow: 0 16px 50px rgba(0, 0, 0, .6);
+    color: #e6e6f6; text-align: left;
+    font-size: clamp(14px, 2.1vmin, 22px);
+}
+.next-episode-label { font-weight: 600; color: #fff; }
+.next-episode-name { margin-top: .25em; font-size: .85em; opacity: .75; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.next-episode-bar { height: 4px; margin: .7em 0; background: #2a2a42; border-radius: 3px; overflow: hidden; }
+.next-episode-bar-fill { height: 100%; background: #6c63ff; transition: width 1s linear; }
+.next-episode-actions { display: flex; gap: .6em; }
+.next-episode-actions button {
+    flex: 1; display: inline-flex; align-items: center; justify-content: center; gap: .35em;
+    padding: .55em .8em; border-radius: 9px; cursor: pointer; font-size: .9em;
+}
+.next-episode-play { background: #6c63ff; color: #fff; border: 2px solid #a49fff; }
+.next-episode-cancel { background: rgba(255, 255, 255, .06); color: #d0d0f0; border: 1px solid #3a3a55; }
+.next-episode-hint { margin-top: .6em; font-size: .7em; color: #8686a6; }
+@media (max-width: 600px) {
+    .next-episode { left: 12px; right: 12px; width: auto; bottom: 90px; }
+}

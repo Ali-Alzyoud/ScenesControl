@@ -7,7 +7,7 @@ import { MdVideoLibrary, MdFavorite, MdFavoriteBorder, MdAutoAwesome, MdFilterAl
 
 const LONG_PRESS_MS = 500;
 
-function FileRecord({ imgSrc, title, filter, isMultiEpisode, episodeCount, hasProgress: hasProgressProp, video, copy, focused, focusRef, isFavorite, onToggleFavorite, onRename, onDownload, onSearchSubtitle, onDelete, onAskAI, onGenerateFilter, onGenerateSubtitles, aiFilterProgress, onImdb, imdbFile, draggable, onDragStart, dropTarget, folderKey, picked, onLongPress, translated }) {
+function FileRecord({ imgSrc, title, filter, isMultiEpisode, episodeCount, hasProgress: hasProgressProp, video, copy, focused, focusRef, isFavorite, onToggleFavorite, onRename, onDownload, onSearchSubtitle, onDelete, onAskAI, onGenerateFilter, onGenerateSubtitles, onConvert, aiFilterProgress, onImdb, imdbFile, draggable, onDragStart, dropTarget, folderKey, picked, onLongPress, translated }) {
     const [rating, setRating] = useState(null);
     useEffect(() => {
         if (!folderKey) return;
@@ -159,7 +159,7 @@ function FileRecord({ imgSrc, title, filter, isMultiEpisode, episodeCount, hasPr
                 ) : (
                     <>
                         <span className="file-record2-title">{localTitle}</span>
-                        {(onAskAI || onImdb || onGenerateFilter || onGenerateSubtitles || onDownload || onSearchSubtitle || onRename || onDelete) && (
+                        {(onAskAI || onImdb || onGenerateFilter || onGenerateSubtitles || onConvert || onDownload || onSearchSubtitle || onRename || onDelete) && (
                             <div className="file-record2-actions">
                                 {onAskAI && (
                                     <button
@@ -195,6 +195,15 @@ function FileRecord({ imgSrc, title, filter, isMultiEpisode, episodeCount, hasPr
                                         title={isMultiEpisode ? 'Generate subtitles for all episodes (AI speech transcription)' : 'Generate subtitles (AI speech transcription)'}
                                     >
                                         <MdSubtitles />
+                                    </button>
+                                )}
+                                {onConvert && (
+                                    <button
+                                        className="file-record2-action-btn file-record2-convert-btn"
+                                        onClick={e => { e.stopPropagation(); onConvert(); }}
+                                        title={isMultiEpisode ? 'Convert the .mkv episodes to MP4' : 'Convert to MP4'}
+                                    >
+                                        MP4
                                     </button>
                                 )}
                                 {onDownload && (

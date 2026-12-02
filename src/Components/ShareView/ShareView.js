@@ -71,7 +71,13 @@ export default function ShareView() {
     const [info, setInfo] = useState(null);
     const [error, setError] = useState(null);
     const [mode, setMode] = useState(getStreamMode());
-    const playing = useMemo(() => readHash(), []);
+    const [playing, setPlaying] = useState(readHash);
+    // The next episode can be loaded into this page without a reload (openContent's keepPage).
+    useEffect(() => {
+        const onHash = () => setPlaying(readHash());
+        window.addEventListener('hashchange', onHash);
+        return () => window.removeEventListener('hashchange', onHash);
+    }, []);
     const [name, setName] = useState(() => localStorage.getItem(NAME_KEY) || '');
     const [nameDraft, setNameDraft] = useState('');
 

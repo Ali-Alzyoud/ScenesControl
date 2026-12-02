@@ -244,7 +244,7 @@ function HomeQR({ domain }) {
 
 function App(props) {
 
-  const { addFilterItems, setVideoSrc, setVideoName, setSubtitle, isLoading, videoName, setSubtitleName, setFilterPath } = props;
+  const { setFilterItems, setVideoSrc, setVideoName, setSubtitle, isLoading, videoName, setSubtitleName, setFilterPath } = props;
   const [showEditor, setShowEditor] = useState(false);
   useEffect(() => { setEditorOpen(showEditor); }, [showEditor]);
   const [showConfig, setShowConfig] = useState(false);
@@ -537,8 +537,9 @@ function App(props) {
 
       if (filterURL.toLowerCase().startsWith('http')) {
         setFilterPath(filterURL);
+        // Replaces the list: an episode can be loaded into this page after another (openContent's keepPage).
         SceneGuideClass.ReadFile(filterURL).then((records) => {
-          addFilterItems(records);
+          setFilterItems(records);
         });
       } else {
         setFilterPath('');
@@ -646,5 +647,5 @@ const mapStateToProps = state => {
 
 export default connect(
   mapStateToProps,
-  { addFilterItems, setVideoSrc, setSubtitle, setSubtitleName, setDuration, setTime, setVideoName, setFilterPath }
+  { addFilterItems, setFilterItems, setVideoSrc, setSubtitle, setSubtitleName, setDuration, setTime, setVideoName, setFilterPath }
 )(App);

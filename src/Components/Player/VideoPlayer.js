@@ -376,6 +376,12 @@ class VideoPlayer extends React.PureComponent {
             sessionStorage.removeItem('rc_resume_play');
             setPlayerState(resume || this.props.playerState === 'play' ? "play" : "pause");
           }}
+          onEnded={() => {
+            // Stopped at the end. Left as 'play', the next update would call play() on the ended
+            // video, which starts it over from the beginning (VideoControls offers the next
+            // episode instead).
+            setPlayerState('pause');
+          }}
           onSeeking={(event) => {
             const { currentTime } = this.player.current;
             setTime(currentTime);

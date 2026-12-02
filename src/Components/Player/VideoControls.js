@@ -36,6 +36,7 @@ import { getTtsEnabled, setTtsEnabled, getTtsPrefs, setTtsPrefs, ttsState } from
 import { playablesOf, libraryPath, findTitleForVideo, retoken, isArabicSubtitleName } from '../../common/episodes'
 import { toggleRemoteFullscreen, exitPseudoFullscreen, isRemoteFullscreen, useRemoteFullscreen } from './remoteFullscreen'
 import { runSpeedTest, speedTestState } from '../../common/speedTest'
+import NextEpisode from './NextEpisode'
 import QuickMenu, { subtitleLabel } from './QuickMenu'
 import { MdVolumeOff, MdVolumeUp, MdBlurOn, MdBlurOff, MdVideoLibrary, MdFilterAlt, MdFilterAltOff, MdBrightness1, MdTimer, MdFormatSize, MdTune } from 'react-icons/md'
 
@@ -442,7 +443,8 @@ function VideoControls({ time,
     const openEpisodeAt = (list, i) => {
         if (!list?.videos || !(i >= 0 && i < list.videos.length)) return;
         StorageHelper.saveToCurrentList({ ...list, index: i });
-        openContent({ video: retoken(list.videos[i]), srt: retoken(list.srts?.[i]), filter: retoken(list.filters?.[i]) });
+        // Fullscreen survives only if the page isn't reloaded.
+        openContent({ video: retoken(list.videos[i]), srt: retoken(list.srts?.[i]), filter: retoken(list.filters?.[i]) }, { keepPage: isRemoteFullscreen() });
     };
     const openItemFromList = async (dir) => {
         try {
@@ -790,16 +792,48 @@ function VideoControls({ time,
             },
             {
                 key: 'timing', icon: <MdTimer />, label: 'Subtitle timing', value: delayLabel(delay), disabled: !subtitleName,
-                adjust: (dir) => shiftSubtitles(dir * 0.5), okHint: 'reset',
-                run: () => shiftSubtitles(-(latestRef.current.syncConfig.subtitleDelay || 0)),
+                adjust: (dir) => shiftSubtitles(dir * 0.5),
             },
             {
                 key: 'size', icon: <MdFormatSize />, label: 'Subtitle size', value: SUB_SIZES[sizeAt].label,
-                adjust: (dir) => setSize(nearestSize(latestRef.current.fontConfig.size || 40) + dir), okHint: 'next size',
-                run: () => setSize((nearestSize(latestRef.current.fontConfig.size || 40) + 1) % SUB_SIZES.length),
+                adjust: (dir) => setSize(nearestSize(latestRef.current.fontConfig.size || 40) + dir),
             },
         ];
     };
+    // Auto-play: when an episode of a series ends, count down to the next one (NextEpisode.js).
+    // The 'ended' event doesn't bubble, so it's caught on its way down.
+    const [upNext, setUpNext] = useState(null); // { list, index, name } while the countdown shows
+    useEffect(() => {
+        const onEnded = (e) => {
+            if (e.target?.tagName !== 'VIDEO' || !videoSrcRef.current) return;
+            const src = videoSrcRef.current;
+            currentEpisodeList().then(found => {
+                if (!found || videoSrcRef.current !== src) return;
+                const next = found.index + 1;
+                if (next >= found.list.videos.length) return;
+                const file = String(libraryPath(found.list.videos[next]) || found.list.videos[next]).split('/').pop().replace(/\.[^.]+$/, '');
+                let name = file;
+                try { name = decodeURIComponent(file); } catch {}
+                setQuickMenuOpen(false);
+                setUpNext({ list: found.list, index: next, name });
+            }).catch(() => {});
+        };
+        document.addEventListener('ended', onEnded, true);
+        return () => document.removeEventListener('ended', onEnded, true);
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, []);
+    // Another video opened (or this one replayed) — the countdown no longer applies.
+    useEffect(() => { setUpNext(null); }, [videoSrc]);
+    useEffect(() => { if (upNext && playerState === 'play' && time < duration - 1) setUpNext(null); }, [upNext, playerState, time, duration]);
+    const upNextCard = upNext && (
+        <NextEpisode
+            key={upNext.index}
+            name={upNext.name}
+            onPlay={() => { const u = upNext; setUpNext(null); openEpisodeAt(u.list, u.index); }}
+            onCancel={() => setUpNext(null)}
+        />
+    );
+
     const quickMenu = quickMenuOpen && videoSrc && (
         <QuickMenu
             items={quickItems()}
@@ -864,6 +898,7 @@ function VideoControls({ time,
 
         <div ref={ref}>
             {quickMenu}
+            {upNextCard}
             <div style={style}>
                 {onSpeedChange && videoSrc && (
                     <div className="speed-presets" onClick={e => e.stopPropagation()}>

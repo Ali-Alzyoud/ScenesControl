@@ -1,17 +1,20 @@
 import React, { useState } from 'react';
-import { MdFilterAlt, MdSubtitles, MdTranslate, MdClose, MdExpandMore, MdExpandLess } from 'react-icons/md';
+import { MdFilterAlt, MdSubtitles, MdTranslate, MdClose, MdExpandMore, MdExpandLess, MdMovie } from 'react-icons/md';
 import { STAGE_LABELS, cancelAutoFilter, isActive, AUTOFILTER_EVENT } from './autoFilter';
 import { TRANSCRIBE_STAGE_LABELS, cancelTranscribe, TRANSCRIBE_EVENT } from './transcribe';
 import { TRANSLATE_STAGE_LABELS } from './translateJobs';
+import { CONVERT_STAGE_LABELS, cancelConvert, CONVERT_EVENT } from './convert';
 import './style.css';
 
-// Floating progress panel for the AI jobs: filter generation and subtitle generation (kind 'subtitles').
+// Floating progress panel for the background jobs: filter generation, subtitle generation (kind
+// 'subtitles'), translations and MKV → MP4 conversions (kind 'convert').
 const isSubtitles = (j) => j.kind === 'subtitles';
 const isTranslate = (j) => j.kind === 'translate'; // can't be cancelled
-const stageLabels = (j) => (isSubtitles(j) ? TRANSCRIBE_STAGE_LABELS : isTranslate(j) ? TRANSLATE_STAGE_LABELS : STAGE_LABELS);
-const jobIcon = (j) => (isSubtitles(j) ? <MdSubtitles /> : isTranslate(j) ? <MdTranslate /> : <MdFilterAlt />);
-const cancelJob = (domain, j) => (isSubtitles(j) ? cancelTranscribe(domain, j.id) : cancelAutoFilter(domain, j.id))
-    .then(() => window.dispatchEvent(new Event(isSubtitles(j) ? TRANSCRIBE_EVENT : AUTOFILTER_EVENT)));
+const isConvert = (j) => j.kind === 'convert';
+const stageLabels = (j) => (isSubtitles(j) ? TRANSCRIBE_STAGE_LABELS : isTranslate(j) ? TRANSLATE_STAGE_LABELS : isConvert(j) ? CONVERT_STAGE_LABELS : STAGE_LABELS);
+const jobIcon = (j) => (isSubtitles(j) ? <MdSubtitles /> : isTranslate(j) ? <MdTranslate /> : isConvert(j) ? <MdMovie /> : <MdFilterAlt />);
+const cancelJob = (domain, j) => (isSubtitles(j) ? cancelTranscribe(domain, j.id) : isConvert(j) ? cancelConvert(domain, j.id) : cancelAutoFilter(domain, j.id))
+    .then(() => window.dispatchEvent(new Event(isSubtitles(j) ? TRANSCRIBE_EVENT : isConvert(j) ? CONVERT_EVENT : AUTOFILTER_EVENT)));
 export default function AutoFilterJobs({ domain, jobs, onDismiss }) {
     const [collapsed, setCollapsed] = useState(false);
     if (!jobs.length) return null;
@@ -20,7 +23,7 @@ export default function AutoFilterJobs({ domain, jobs, onDismiss }) {
         <div className="autofilter-panel" onClick={e => e.stopPropagation()}>
             <div className="autofilter-header">
                 <MdFilterAlt />
-                <span>{active ? `AI jobs — ${active} in progress` : 'AI jobs — finished'}</span>
+                <span>{active ? `Jobs — ${active} in progress` : 'Jobs — finished'}</span>
                 <button onClick={() => setCollapsed(c => !c)} title={collapsed ? 'Show' : 'Hide details'}>{collapsed ? <MdExpandLess /> : <MdExpandMore />}</button>
                 {!active && <button onClick={onDismiss} title="Close"><MdClose /></button>}
             </div>

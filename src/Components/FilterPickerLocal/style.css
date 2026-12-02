@@ -1060,6 +1060,14 @@
     border-color: #f5c518 !important;
 }
 .file-record2-imdb-btn:hover { filter: brightness(1.1); }
+/* MKV → MP4: a text button like IMDb's, shown only on titles that have something to convert. */
+.file-record2-convert-btn {
+    font-size: 10px !important;
+    font-weight: 800;
+    letter-spacing: -0.02em;
+    color: #ffb08a !important;
+}
+.episode-convert-btn { font-size: 10px; font-weight: 800; color: #ffb08a; padding: 3px 5px; }
 
 /* IMDb rating, bottom-left over the poster */
 .file-record2-rating {
