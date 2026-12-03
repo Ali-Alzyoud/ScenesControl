@@ -2,11 +2,12 @@
 // background jobs and the server itself, from RemoteConnection's /api/v1/health. Warnings for
 // anything that needs attention come first. Refreshes itself while open.
 import { useCallback, useEffect, useState } from 'react'
-import { MdClose, MdSync, MdStorage, MdCloud, MdMemory, MdWork, MdDns, MdWarning, MdCheckCircle } from 'react-icons/md'
+import { MdClose, MdSync, MdStorage, MdCloud, MdMemory, MdWork, MdDns, MdWarning, MdCheckCircle, MdBackup, MdPause } from 'react-icons/md'
 import { authFetch } from '../../common/auth'
 import './style.css'
 
 const REFRESH_MS = 15000;
+const REFRESH_BACKUP_MS = 4000; // while a backup runs
 
 const bytes = (n) => {
     if (n == null) return '—';
@@ -21,6 +22,63 @@ const duration = (s) => {
     return d ? `${d}d ${h}h` : h ? `${h}h ${m}m` : `${m}m`;
 };
 const pct = (f) => `${Math.round((f || 0) * 100)}%`;
+const when = (t) => {
+    if (!t) return '—';
+    const d = new Date(t);
+    const mins = Math.round((t - Date.now()) / 60000);
+    if (mins > 0 && mins < 60) return `in ${mins} min`;
+    if (mins <= 0 && mins > -60) return mins === 0 ? 'just now' : `${-mins} min ago`;
+    const sameDay = d.toDateString() === new Date().toDateString();
+    return sameDay ? `today ${d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}` : d.toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
+};
+const TAB_STATUS = { waiting: 'waiting', copying: 'copying', done: '✓', skipped: 'skipped', error: '✕ failed', stopped: 'stopped' };
+
+function BackupSection({ b, onRun, onStop, busy }) {
+    const run = b.running;
+    const last = b.lastRun;
+    const ok = b.connected && !run && last?.ok;
+    return (
+        <Section icon={<MdBackup />} title="Backup" ok={run ? null : ok}>
+            {!b.connected && <div className="health-row-sub is-bad">The backup drive isn't connected ({b.drive}).</div>}
+            {run ? (
+                <>
+                    <div className="health-kv">
+                        <span>Status</span>
+                        <b>{run.paused ? <><MdPause className="health-inline-icon" /> Paused — a video is playing</> : `Backing up${run.step && run.step !== 'starting' && run.step !== 'data' ? ` ${run.step}` : '…'}`}</b>
+                    </div>
+                    <div className="health-kv"><span>Started</span><b>{when(run.startedAt)}{run.trigger === 'manual' ? ' (by hand)' : ''}</b></div>
+                    {run.tabs.map(t => (
+                        <div key={t.name} className="health-job">
+                            <span>{t.name} — {t.status === 'copying' ? `${pct(t.percent)}${t.copied ? ` · ${bytes(t.copied)} copied` : ''}${t.speed && !run.paused ? ` · ${t.speed}` : ''}` : TAB_STATUS[t.status] || t.status}</span>
+                            {t.status === 'copying' && <Bar fraction={t.percent} warnAt={2} />}
+                        </div>
+                    ))}
+                    {run.paused && <div className="health-note">It carries on by itself 2 minutes after playback stops.</div>}
+                </>
+            ) : (
+                <>
+                    <div className="health-kv"><span>Last backup</span><b className={last && !last.ok ? 'is-bad' : ''}>{last ? `${when(last.finishedAt)} · ${last.ok ? 'finished' : 'did not finish'}` : 'never'}</b></div>
+                    {last && !last.ok && last.errors?.length > 0 && <div className="health-job is-bad">✕ {last.errors.join(' · ')}</div>}
+                    {last?.ok === false && b.lastSuccessAt && <div className="health-kv"><span>Last good backup</span><b>{when(b.lastSuccessAt)}</b></div>}
+                    <div className="health-kv"><span>Next check</span><b>{b.nextRunAt ? when(b.nextRunAt) : 'soon'}</b></div>
+                    <div className="health-note">Runs all the time: 10 minutes after anything in the library changes, and every {b.checkEveryMin || 60} minutes anyway. It pauses while a video plays.</div>
+                </>
+            )}
+            {b.space && (
+                <div className="health-row">
+                    <div className="health-row-top"><span className="health-name">{b.drive}</span><span className="health-muted">ScenesBackup/</span></div>
+                    <Bar fraction={1 - b.space.free / b.space.size} />
+                    <div className="health-row-sub">{bytes(b.space.free)} free of {bytes(b.space.size)} · deleted files kept {b.keepDeletedDays} days</div>
+                </div>
+            )}
+            <div className="health-actions">
+                {run
+                    ? <button className="health-btn" onClick={onStop} disabled={busy}>Stop backup</button>
+                    : <button className="health-btn is-primary" onClick={onRun} disabled={busy || !b.connected}>Back up now</button>}
+            </div>
+        </Section>
+    );
+}
 
 function Bar({ fraction, warnAt = 0.9 }) {
     const f = Math.max(0, Math.min(1, fraction || 0));
@@ -62,11 +120,24 @@ export default function Health({ close }) {
         }
     }, [domain]);
 
+    const backupRunning = !!report?.backup?.running;
     useEffect(() => {
         load();
-        const id = setInterval(load, REFRESH_MS);
+        const id = setInterval(load, backupRunning ? REFRESH_BACKUP_MS : REFRESH_MS);
         return () => clearInterval(id);
-    }, [load]);
+    }, [load, backupRunning]);
+
+    const [busy, setBusy] = useState(false);
+    const backupAction = async (action) => {
+        if (action === 'stop' && !window.confirm('Stop the backup? What was copied so far is kept; the next one carries on from there.')) return;
+        setBusy(true);
+        try {
+            const res = await authFetch(`${domain}/api/v1/backup/${action}`, { method: 'POST' });
+            if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || `Server error (${res.status})`);
+            await load();
+        } catch (e) { setError(e.message); }
+        finally { setBusy(false); }
+    };
 
     useEffect(() => {
         const onKey = (e) => { if (e.key === 'Escape') close(); };
@@ -108,6 +179,8 @@ export default function Health({ close }) {
                             ) : (
                                 <div className="health-allgood"><MdCheckCircle /> Everything looks fine</div>
                             )}
+
+                            {r.backup && <BackupSection b={r.backup} busy={busy} onRun={() => backupAction('run')} onStop={() => backupAction('stop')} />}
 
                             <Section icon={<MdStorage />} title="Library drives" ok={!missing.length && disks.every(d => (d.space?.fraction || 0) < 0.9)}>
                                 {disks.map(d => (
