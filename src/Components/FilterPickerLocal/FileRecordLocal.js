@@ -7,7 +7,10 @@ import { MdVideoLibrary, MdFavorite, MdFavoriteBorder, MdAutoAwesome, MdFilterAl
 
 const LONG_PRESS_MS = 500;
 
-function FileRecord({ imgSrc, title, filter, isMultiEpisode, episodeCount, hasProgress: hasProgressProp, video, copy, focused, focusRef, isFavorite, onToggleFavorite, onRename, onDownload, onSearchSubtitle, onDelete, onAskAI, onGenerateFilter, onGenerateSubtitles, onConvert, aiFilterProgress, onImdb, imdbFile, draggable, onDragStart, dropTarget, folderKey, picked, onLongPress, translated }) {
+// An episode's file name, readable: no folder, extension or dots ("Show.S02E02.Moulin.Rouge.1080p…").
+const episodeLabel = (name) => name.split('/').pop().replace(/\.[^.]+$/, '').replace(/[._]+/g, ' ').trim();
+
+function FileRecord({ imgSrc, title, filter, isMultiEpisode, episodeCount, hasProgress: hasProgressProp, video, copy, focused, focusRef, isFavorite, onToggleFavorite, onRename, onDownload, onSearchSubtitle, onDelete, onAskAI, onGenerateFilter, onGenerateSubtitles, onConvert, aiFilterProgress, onImdb, imdbFile, draggable, onDragStart, dropTarget, folderKey, picked, onLongPress, translated, matchedEpisodes }) {
     const [rating, setRating] = useState(null);
     useEffect(() => {
         if (!folderKey) return;
@@ -159,6 +162,13 @@ function FileRecord({ imgSrc, title, filter, isMultiEpisode, episodeCount, hasPr
                 ) : (
                     <>
                         <span className="file-record2-title">{localTitle}</span>
+                        {matchedEpisodes?.length > 0 && (
+                            <span className="file-record2-match" title={matchedEpisodes.map(episodeLabel).join('\n')}>
+                                <MdVideoLibrary />
+                                <span className="file-record2-match-name">{episodeLabel(matchedEpisodes[0])}</span>
+                                {matchedEpisodes.length > 1 && <b> +{matchedEpisodes.length - 1}</b>}
+                            </span>
+                        )}
                         {(onAskAI || onImdb || onGenerateFilter || onGenerateSubtitles || onConvert || onDownload || onSearchSubtitle || onRename || onDelete) && (
                             <div className="file-record2-actions">
                                 {onAskAI && (

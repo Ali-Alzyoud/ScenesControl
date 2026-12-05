@@ -572,6 +572,16 @@
     word-break: break-word;
 }
 
+/* Search: the episode(s) a series card was found by. */
+.file-record2-match {
+    display: flex; align-items: center; gap: 4px;
+    font-size: 11px; color: #b4adff;
+    min-width: 0;
+}
+.file-record2-match-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.file-record2-match svg { flex: none; }
+.file-record2-match b { font-weight: 600; flex: none; }
+
 /* ── Episode panel (slide-in from right) ───────────────────── */
 .episode-panel-overlay {
     position: absolute;

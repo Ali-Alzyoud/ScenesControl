@@ -1167,13 +1167,6 @@ function FilterPicker({
         if (el.scrollTop + el.clientHeight >= el.scrollHeight - 400) loadMoreCurrent();
     };
 
-    // Suggestions come from the same live global search used for the results list itself —
-    // both are just "what does the backend find for this text", no separate lookup needed.
-    const suggestions = useMemo(() => {
-        if (!filterText || filterText.length < 1) return [];
-        return searchResults.items.slice(0, 8).map(item => item.folder);
-    }, [filterText, searchResults.items]);
-
     // Search runs as you type, so there's no submit: a search counts once it's been picked from
     // the dropdown, Entered, or left alone for a moment. Typing "nig" → "night" keeps only
     // "night" (a newer search replaces the ones it extends).
@@ -1200,8 +1193,9 @@ function FilterPicker({
         return () => clearTimeout(t);
     }, [filterText, rememberSearch]);
 
-    // What the dropdown lists: matches while typing, recent searches while the box is empty.
-    const dropdownItems = filterText ? suggestions : recentSearches;
+    // The dropdown lists recent searches while the box is empty. While typing, the results show
+    // straight away as the cards below — no list of titles in between.
+    const dropdownItems = filterText ? [] : recentSearches;
 
     const applySuggestion = useCallback((value) => {
         rememberSearch(value);
@@ -1385,7 +1379,7 @@ function FilterPicker({
     // When episode panel opens: reset ep focus and focus the list
     useEffect(() => {
         if (episodePanel) {
-            setFocusedEpIndex(0);
+            setFocusedEpIndex(episodePanel.startAt || 0);
             setTimeout(() => epListRef.current?.focus(), 50);
         }
     }, [episodePanel]);
@@ -1450,8 +1444,15 @@ function FilterPicker({
         };
     }, []);
 
-    const openEpisodePanel = ({ title, image, videos, srts, filters, names }) => {
-        setEpisodePanel({ title, image, videos, srts, filters, names });
+    const openEpisodePanel = ({ title, image, videos, srts, filters, names, startAt = 0 }) => {
+        setEpisodePanel({ title, image, videos, srts, filters, names, startAt });
+    };
+    // A series found by an episode's name opens on that episode.
+    const episodePanelFor = (item) => {
+        const list = episodeListOf(item);
+        const first = item.matchedEpisodes?.[0];
+        const at = first ? list.names.indexOf(first) : -1;
+        return { title: item.folder, image: titleImage(localStorage.getItem('domain'), item), ...list, startAt: Math.max(0, at) };
     };
 
     // A multi-episode title as parallel arrays (index i = episode i) for the episode panel and
@@ -2161,19 +2162,6 @@ function FilterPicker({
                                 ))}
                             </ul>
                         )}
-                        {showSuggestions && filterText && suggestions.length > 0 && (
-                            <ul className="filters-suggestions">
-                                {suggestions.map((s, i) => (
-                                    <li
-                                        key={s}
-                                        className={`filters-suggestion-item${i === suggestionIndex ? ' filters-suggestion-item--active' : ''}`}
-                                        onMouseDown={() => applySuggestion(s)}
-                                    >
-                                        {s}
-                                    </li>
-                                ))}
-                            </ul>
-                        )}
                     </div>
 
                     {castMode && (
@@ -2558,7 +2546,8 @@ function FilterPicker({
                                         title={item.folder}
                                         isMultiEpisode
                                         episodeCount={episodeCount}
-                                        copy={() => openEpisodePanel({ title: item.folder, image, ...episodeListOf(item) })}
+                                        copy={() => openEpisodePanel(episodePanelFor(item))}
+                                        matchedEpisodes={isSearching ? item.matchedEpisodes : undefined}
                                         onGenerateFilter={isAdmin ? () => generateFilter(item.files.filter(f => f.type === 'MEDIA').map(v => `${item.folder}/${v.name}`)) : undefined}
                                         onGenerateSubtitles={isAdmin ? () => generateSubtitles(item.files.filter(f => f.type === 'MEDIA').map(v => `${item.folder}/${v.name}`)) : undefined}
                                         onConvert={isAdmin && item.files.some(f => f.type === 'MEDIA' && isConvertible(f.name)) ? () => convertToMp4(item.files.filter(f => f.type === 'MEDIA').map(v => `${item.folder}/${v.name}`)) : undefined}
