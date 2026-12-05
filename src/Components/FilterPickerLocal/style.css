@@ -1334,3 +1334,16 @@ html.tv-screen .file-record2--picked {
     -webkit-user-select: none;
     user-select: none;
 }
+
+/* A library drive isn't mounted: say which, with "Repair & mount drives". */
+.drives-missing-banner {
+    display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+    margin: 6px 12px; padding: 8px 12px; border-radius: 8px;
+    background: rgba(245, 160, 40, .1); border: 1px solid rgba(245, 160, 40, .35);
+    color: #ffd08a; font-size: 13px;
+}
+.drives-missing-banner > span { flex: 1; min-width: 200px; }
+.filter-files-empty-drives { display: flex; flex-direction: column; align-items: center; gap: 10px; }
+.filter-files-empty-hint { font-size: 12px; color: #77779a; max-width: 340px; }
+.drives-fix-btn { display: inline-flex; align-items: center; gap: 6px; }
+.drives-fix-btn:disabled { opacity: .6; cursor: default; }

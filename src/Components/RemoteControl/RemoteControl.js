@@ -1,4 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react'
+import { pairedScreen, pairedQuery } from '../../common/screenPairing'
+import { controlFetch } from '../../common/controlDomain'
 import { MdClose, MdPlayArrow, MdPause, MdSkipNext, MdSkipPrevious, MdReplay10, MdForward10, MdReplay30, MdForward30, MdStop, MdVideoLibrary, MdFullscreen, MdLogout, MdVolumeOff, MdVolumeUp, MdBlurOn, MdTvOff, MdSubtitles, MdHistory, MdAdd, MdRemove, MdArrowBack, MdCheck, MdRefresh, MdHighQuality, MdSettings, MdDeleteSweep, MdAutoAwesome, MdMic, MdFilterAlt, MdFilterAltOff } from 'react-icons/md'
 import { STREAM_MODES } from '../../common/streamMode'
 import NarratorOptions from '../NarratorOptions/NarratorOptions'
@@ -106,7 +108,7 @@ function RemoteControl({ domain, onClose }) {
         };
         const poll = async (signal) => {
             try {
-                const res = await authFetch(`${domain}/api/v1/remote/status`, { signal });
+                const res = await controlFetch(`/api/v1/remote/status${pairedQuery()}`, { signal });
                 if (cancelled) return;
                 if (!res.ok) { setError(res.status === 401 ? 'Session expired — reopen this panel after logging in again' : `Server error (${res.status})`); return; }
                 apply(await res.json());
@@ -118,7 +120,8 @@ function RemoteControl({ domain, onClose }) {
         // The screen's status arrives as it changes over the live link (common/remoteLink.js);
         // the request is the fallback, every 1.2 s while the link is down. A screen that stops
         // reporting shows up through it within 5 s either way (the server then answers null).
-        const offStatus = onLink('status', (msg) => apply(msg.status));
+        // Statuses of the account's other screens come over the link too: only the paired one counts.
+        const offStatus = onLink('status', (msg) => { if (!pairedScreen() || msg.status?.screen === pairedScreen()) apply(msg.status); });
         const stop = livePoll(poll, { fastMs: 1200 });
         return () => { cancelled = true; offStatus(); stop(); };
     }, [domain]);
@@ -131,10 +134,10 @@ function RemoteControl({ domain, onClose }) {
             // sender, this device's own VideoControls polling loop would pick its own commands
             // back up and apply them to itself, including "stop", which reloads the page.
             const sourceSession = sessionStorage.getItem('__sessionId') || '';
-            const res = await authFetch(`${domain}/api/v1/remote/control`, {
+            const res = await controlFetch('/api/v1/remote/control', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ ...(typeof value === 'number' || typeof value === 'string' ? { action, value } : { action }), sourceSession }),
+                body: JSON.stringify({ ...(typeof value === 'number' || typeof value === 'string' ? { action, value } : { action }), sourceSession, screen: pairedScreen() }),
             });
             debugLog('RemoteControl: sendCommand response', { action, status: res.status });
             if (!res.ok) setError(res.status === 401 ? 'Session expired — reopen this panel after logging in again' : `Command failed (${res.status})`);
@@ -156,10 +159,10 @@ function RemoteControl({ domain, onClose }) {
         debugLog('RemoteControl: change content', { video });
         try {
             const sourceSession = sessionStorage.getItem('__sessionId') || '';
-            const res = await authFetch(`${domain}/api/v1/remote/play`, {
+            const res = await controlFetch('/api/v1/remote/play', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ videoPath: video, srtPath: srt || '', filterPath: filter || '', imagePath: image || '', sourceSession }),
+                body: JSON.stringify({ videoPath: video, srtPath: srt || '', filterPath: filter || '', imagePath: image || '', sourceSession, screen: pairedScreen() }),
             });
             debugLog('RemoteControl: change content response', { status: res.status });
             setCastNotice(res.ok ? 'Sent to the other screen' : `Failed to send (${res.status})`);
@@ -205,9 +208,37 @@ function RemoteControl({ domain, onClose }) {
         sendCommand(key);
     };
 
+    // Quick repeated taps (+0.5 s subtitle, +10 s): the first goes at once; taps made while it's
+    // still on its way are added up and go as one command when it lands. Nothing waits on a
+    // timer, and the screen gets one jump instead of a queue of them.
+    const summed = useRef({}); // action -> { busy, sum }
+    const sendSummed = async (action, delta) => {
+        const p = summed.current[action] || (summed.current[action] = { busy: false, sum: 0 });
+        if (p.busy) { p.sum = Math.round((p.sum + delta) * 100) / 100; return; }
+        p.busy = true;
+        let value = delta;
+        while (value) {
+            await sendCommand(action, value);
+            value = p.sum;
+            p.sum = 0;
+        }
+        p.busy = false;
+    };
+
     const shiftSubtitles = (delta) => {
         setOptimisticValue('subtitleDelay', Math.round((shownDelay + delta) * 100) / 100);
-        sendCommand('subtitle-shift', delta);
+        sendSummed('subtitle-shift', delta);
+    };
+
+    // Skip back/forward: the position shown moves at once, held until the screen's reports catch up.
+    const seekBy = (delta) => {
+        const duration = status?.duration || 0;
+        const base = seekPreview !== null ? seekPreview : (status?.currentTime || 0);
+        const target = Math.max(0, duration ? Math.min(duration, base + delta) : base + delta);
+        setSeekPreview(target);
+        clearTimeout(sliderTimers.current.seekClear);
+        sliderTimers.current.seekClear = setTimeout(() => setSeekPreview(null), 2500);
+        sendSummed('seek-by', delta);
     };
 
     const toggleMute = () => {
@@ -648,13 +679,13 @@ function RemoteControl({ domain, onClose }) {
                             <span className="remote-control-time">{formatTime(status.duration)}</span>
                         </div>
                         <div className="remote-control-group remote-control-buttons">
-                            <button className="remote-control-btn" onClick={() => sendCommand('seek-by', -30)} title="Back 30s"><MdReplay30 /></button>
-                            <button className="remote-control-btn" onClick={() => sendCommand('seek-by', -10)} title="Back 10s"><MdReplay10 /></button>
+                            <button className="remote-control-btn" onClick={() => seekBy(-30)} title="Back 30s"><MdReplay30 /></button>
+                            <button className="remote-control-btn" onClick={() => seekBy(-10)} title="Back 10s"><MdReplay10 /></button>
                             <button className="remote-control-btn remote-control-btn--primary" onClick={togglePlay} title={displayPlaying ? 'Pause' : 'Play'}>
                                 {displayPlaying ? <MdPause /> : <MdPlayArrow />}
                             </button>
-                            <button className="remote-control-btn" onClick={() => sendCommand('seek-by', 10)} title="Forward 10s"><MdForward10 /></button>
-                            <button className="remote-control-btn" onClick={() => sendCommand('seek-by', 30)} title="Forward 30s"><MdForward30 /></button>
+                            <button className="remote-control-btn" onClick={() => seekBy(10)} title="Forward 10s"><MdForward10 /></button>
+                            <button className="remote-control-btn" onClick={() => seekBy(30)} title="Forward 30s"><MdForward30 /></button>
                         </div>
                         <div className="remote-control-group">
                             {iconBtn('Previous', <MdSkipPrevious />, () => sendCommand('prev'))}

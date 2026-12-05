@@ -1,4 +1,6 @@
 import React, { useState, useRef, useEffect } from 'react';
+import { pairedScreen } from '../../common/screenPairing'
+import { controlFetch } from '../../common/controlDomain'
 import { authFetch, isController } from '../../common/auth';
 import { openContent } from '../FilterPickerLocal/FilterPickerLocal';
 import StorageHelper from '../../Helpers/StorageHelper';
@@ -130,10 +132,10 @@ export default function AIChat({ domain, onClose, item, onChanged, remote, initi
         StorageHelper.saveToCurrentList({ videos: playables.map(x => x.video), srts: playables.map(x => x.srt), filters: playables.map(x => x.filter), index });
         if (!isController()) { openContent({ video: p.video, srt: p.srt, filter: p.filter, image }); return; }
         try {
-            const res = await authFetch(`${domain}/api/v1/remote/play`, {
+            const res = await controlFetch('/api/v1/remote/play', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ videoPath: p.video, srtPath: p.srt || '', filterPath: p.filter || '', imagePath: image || '', sourceSession: sessionStorage.getItem('__sessionId') || '' }),
+                body: JSON.stringify({ videoPath: p.video, srtPath: p.srt || '', filterPath: p.filter || '', imagePath: image || '', sourceSession: sessionStorage.getItem('__sessionId') || '', screen: pairedScreen() }),
             });
             setMessages(prev => [...prev, { role: 'model', text: res.ok ? `Sent "${p.name}" to the screen.` : `Couldn't send it to the screen (${res.status}).`, local: true }]);
         } catch (e) {

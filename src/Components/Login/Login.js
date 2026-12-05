@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef } from 'react';
+import { setPairedScreen } from '../../common/screenPairing';
 import { setAuth, getToken, setDeviceKind, debugLog } from '../../common/auth';
 import './Login.css';
 
@@ -101,6 +102,8 @@ export function QrScanHandler({ domain, qrId, onDone }) {
         });
         debugLog('QR handler: approve screen', { status: res.status });
         if (!res.ok) throw new Error(res.status === 401 ? 'Session expired — sign in again' : `Server error (${res.status})`);
+        // Pair with the screen just signed in, so this phone's remote controls that one only.
+        setPairedScreen((await res.json().catch(() => ({}))).screen || '');
         finish('Other screen is now signed in');
     };
 
@@ -116,6 +119,8 @@ export function QrScanHandler({ domain, qrId, onDone }) {
                     // Keep a session this phone already has rather than swapping it for a
                     // view-only one; remote control works under either.
                     if (!getToken()) setAuth(data.token, data.user);
+                    // The remote controls the screen whose QR this was, not every screen.
+                    setPairedScreen(data.screen || '');
                     finish('Connected as remote');
                     return;
                 }

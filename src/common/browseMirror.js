@@ -3,7 +3,8 @@
 // 'browse' command through the remote-control queue (RemoteConnection routes/remote.js) whenever
 // it changes; the screen's command poll (Player/VideoControls.js) hands each one to receive()
 // here, Menu.js opens the Store for it, and the Store (FilterPickerLocal) follows it.
-import { authFetch } from './auth';
+import { controlFetch } from './controlDomain'
+import { pairedScreen } from './screenPairing'
 
 const ON_KEY = 'mirrorBrowse';
 export const BROWSE_EVENT = 'rc:browse';
@@ -31,10 +32,10 @@ async function flush() {
     if (!domain) return;
     inFlight = true;
     try {
-        await authFetch(`${domain}/api/v1/remote/control`, {
+        await controlFetch('/api/v1/remote/control', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ action: 'browse', value, sourceSession: sessionStorage.getItem('__sessionId') || '' }),
+            body: JSON.stringify({ action: 'browse', value, sourceSession: sessionStorage.getItem('__sessionId') || '', screen: pairedScreen() }),
             keepalive: value === '', // the stop is often sent as the Store closes
         });
         lastSent = value;

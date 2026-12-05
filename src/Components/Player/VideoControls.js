@@ -1,4 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
+import { screenId, ownQuery } from '../../common/screenPairing'
+import { controlFetch } from '../../common/controlDomain'
 
 import { MdForward5 } from 'react-icons/md'
 import { MdForward10 } from 'react-icons/md'
@@ -594,10 +596,104 @@ function VideoControls({ time,
         if (isController()) return;
         const domain = localStorage.getItem('domain');
         if (!domain) return;
+        // Applies remote commands, oldest first, and reports the result to the remotes at once.
+        const applyCmds = (cmds) => {
+        for (const cmd of cmds) {
+            // Already applied (it came over the live link while this fetch was on its way).
+            if (cmd.timestamp <= lastControlTs.current) continue;
+            lastControlTs.current = cmd.timestamp;
+            sessionStorage.setItem('__lastControlTs', String(cmd.timestamp));
+            // Commands are queued per-account, not per-device — a device that sent one
+            // itself mustn't apply it too (including "stop", which reloads the page).
+            if (cmd.sourceSession && cmd.sourceSession === sessionStorage.getItem('__sessionId')) continue;
+            // Staleness is enforced server-side, against the one server clock, not here
+            // against this device's own (often wrong, on a TV box) clock.
+            const hasVideo = !!videoSrcRef.current;
+            switch (cmd.action) {
+                case 'play': if (hasVideo) setPlayerState('play'); break;
+                case 'pause': if (hasVideo) setPlayerState('pause'); break;
+                case 'seek': if (hasVideo && typeof cmd.value === 'number') setTime(cmd.value); break;
+                case 'seek-by': {
+                    // Relative, so quick repeated taps on the remote add up instead of all
+                    // landing on the same spot computed from its last status report.
+                    if (!hasVideo || typeof cmd.value !== 'number') break;
+                    const target = Math.max(0, latestRef.current.time + cmd.value);
+                    setTime(target);
+                    latestRef.current.time = target; // several can apply before the next render
+                    break;
+                }
+                case 'next': if (hasVideo) openItemFromList(1); break;
+                case 'prev': if (hasVideo) openItemFromList(-1); break;
+                case 'fullscreen': toggleRemoteFullscreen(); break;
+                case 'subtitle-shift': if (typeof cmd.value === 'number') shiftSubtitles(cmd.value); break;
+                case 'black': window.dispatchEvent(new CustomEvent(SCREEN_EFFECT_EVENT, { detail: { effect: 'black' } })); break;
+                case 'blur': toggleRemoteBlur(); break;
+                case 'subtitle': selectRemoteSubtitle(typeof cmd.value === 'string' ? cmd.value : ''); break;
+                case 'volume': if (typeof cmd.value === 'number') setVolume(Math.min(1, Math.max(0, cmd.value))); break;
+                case 'mute': toggleRemoteMute(); break;
+                case 'sub-size': if (typeof cmd.value === 'number') setSubtitleStyle({ size: clampFontSize(cmd.value) }); break;
+                case 'sub-bg': if (typeof cmd.value === 'number') setSubtitleStyle({ transparency: clampOpacity(cmd.value) }); break;
+                case 'sub-color': if (SUBTITLE_COLORS.some(c => c.value === cmd.value)) setSubtitleStyle({ color: cmd.value }); break;
+                case 'player-config': {
+                    let patch = null;
+                    try { patch = sanitizeConfigPatch(JSON.parse(cmd.value)); } catch {}
+                    if (patch && Object.keys(patch).length) dispatch(setPlayerConfig(patch));
+                    break;
+                }
+                case 'tts': setTtsEnabled(cmd.value === 'on'); break;
+                case 'tts-prefs': {
+                    try { setTtsPrefs(JSON.parse(cmd.value)); } catch {}
+                    break;
+                }
+                case 'stream-mode': if (typeof cmd.value === 'string') setStreamMode(cmd.value); break;
+                // A remote asked this screen to test its connection; the result goes out with the status.
+                case 'speed-test': if (speedTestState.result?.state !== 'running') runSpeedTest(domain); break;
+                // The remote's Store, mirrored here ("Show on TV", common/browseMirror.js).
+                case 'browse': receiveBrowse(typeof cmd.value === 'string' ? cmd.value : ''); break;
+                case 'reload': {
+                    // Pick up exactly where it was: the position is normally only saved
+                    // every few seconds, and whether it was playing isn't saved at all.
+                    const { videoName: name, time: t0, duration: d0, playing } = latestRef.current;
+                    if (name && t0) StorageHelper.saveContentProgress({ videoName: name, time: t0, duration: d0 });
+                    if (playing) sessionStorage.setItem('rc_resume_play', '1');
+                    window.location.reload();
+                    break;
+                }
+                case 'logout': {
+                    const { debugLog } = require('../../common/auth');
+                    debugLog('Screen applying remote logout', { cmdAge: 'ts ' + cmd.timestamp, lastHandled: lastControlTs.current });
+                    const t = getToken();
+                    if (t) fetch(`${domain}/api/v1/remote/play`, { method: 'DELETE', headers: { Authorization: `Bearer ${t}` }, keepalive: true }).catch(() => {});
+                    clearAuth();
+                    window.history.replaceState({}, '', window.location.origin + window.location.pathname);
+                    window.location.reload();
+                    break;
+                }
+                case 'stop': {
+                    const t = getToken();
+                    if (t) {
+                        fetch(`${domain}/api/v1/remote/play`, { method: 'DELETE', headers: { Authorization: `Bearer ${t}` } }).catch(() => {});
+                    }
+                    // A navigation differing from the current URL only by its hash is a
+                    // same-document fragment navigation and never actually reloads — with or
+                    // without an explicit reload() right after (that races it and can just
+                    // reload the still-hash-bearing page instead). history.replaceState makes
+                    // the hash-free URL the one on the address bar first, so reload() re-fetches
+                    // against that.
+                    window.history.replaceState({}, '', window.location.origin + window.location.pathname);
+                    window.location.reload();
+                    break;
+                }
+                default: break;
+            }
+            if (cmd.action === 'logout' || cmd.action === 'stop' || cmd.action === 'reload') break; // page is reloading
+        }
+            setTimeout(() => pushStatusRef.current?.(), 120);
+        };
         const pollOnce = async (signal) => {
             if (!getToken()) return; // signed out: nothing to authenticate the poll with
             try {
-                const res = await authFetch(`${domain}/api/v1/remote/control?after=${lastControlTs.current}`, { signal });
+                const res = await controlFetch(`/api/v1/remote/control?after=${lastControlTs.current}${ownQuery('&')}`, { signal });
                 if (!res.ok) return;
                 const cmds = await res.json();
                 if (!Array.isArray(cmds)) return;
@@ -611,101 +707,30 @@ function VideoControls({ time,
                     }
                     return;
                 }
-                for (const cmd of cmds) {
-                    lastControlTs.current = cmd.timestamp;
-                    sessionStorage.setItem('__lastControlTs', String(cmd.timestamp));
-                    // Commands are queued per-account, not per-device — a device that sent one
-                    // itself mustn't apply it too (including "stop", which reloads the page).
-                    if (cmd.sourceSession && cmd.sourceSession === sessionStorage.getItem('__sessionId')) continue;
-                    // Staleness is enforced server-side, against the one server clock, not here
-                    // against this device's own (often wrong, on a TV box) clock.
-                    const hasVideo = !!videoSrcRef.current;
-                    switch (cmd.action) {
-                        case 'play': if (hasVideo) setPlayerState('play'); break;
-                        case 'pause': if (hasVideo) setPlayerState('pause'); break;
-                        case 'seek': if (hasVideo && typeof cmd.value === 'number') setTime(cmd.value); break;
-                        case 'seek-by': {
-                            // Relative, so quick repeated taps on the remote add up instead of all
-                            // landing on the same spot computed from its last status report.
-                            if (!hasVideo || typeof cmd.value !== 'number') break;
-                            const target = Math.max(0, latestRef.current.time + cmd.value);
-                            setTime(target);
-                            latestRef.current.time = target; // several can apply before the next render
-                            break;
-                        }
-                        case 'next': if (hasVideo) openItemFromList(1); break;
-                        case 'prev': if (hasVideo) openItemFromList(-1); break;
-                        case 'fullscreen': toggleRemoteFullscreen(); break;
-                        case 'subtitle-shift': if (typeof cmd.value === 'number') shiftSubtitles(cmd.value); break;
-                        case 'black': window.dispatchEvent(new CustomEvent(SCREEN_EFFECT_EVENT, { detail: { effect: 'black' } })); break;
-                        case 'blur': toggleRemoteBlur(); break;
-                        case 'subtitle': selectRemoteSubtitle(typeof cmd.value === 'string' ? cmd.value : ''); break;
-                        case 'volume': if (typeof cmd.value === 'number') setVolume(Math.min(1, Math.max(0, cmd.value))); break;
-                        case 'mute': toggleRemoteMute(); break;
-                        case 'sub-size': if (typeof cmd.value === 'number') setSubtitleStyle({ size: clampFontSize(cmd.value) }); break;
-                        case 'sub-bg': if (typeof cmd.value === 'number') setSubtitleStyle({ transparency: clampOpacity(cmd.value) }); break;
-                        case 'sub-color': if (SUBTITLE_COLORS.some(c => c.value === cmd.value)) setSubtitleStyle({ color: cmd.value }); break;
-                        case 'player-config': {
-                            let patch = null;
-                            try { patch = sanitizeConfigPatch(JSON.parse(cmd.value)); } catch {}
-                            if (patch && Object.keys(patch).length) dispatch(setPlayerConfig(patch));
-                            break;
-                        }
-                        case 'tts': setTtsEnabled(cmd.value === 'on'); break;
-                        case 'tts-prefs': {
-                            try { setTtsPrefs(JSON.parse(cmd.value)); } catch {}
-                            break;
-                        }
-                        case 'stream-mode': if (typeof cmd.value === 'string') setStreamMode(cmd.value); break;
-                        // A remote asked this screen to test its connection; the result goes out with the status.
-                        case 'speed-test': if (speedTestState.result?.state !== 'running') runSpeedTest(domain); break;
-                        // The remote's Store, mirrored here ("Show on TV", common/browseMirror.js).
-                        case 'browse': receiveBrowse(typeof cmd.value === 'string' ? cmd.value : ''); break;
-                        case 'reload': {
-                            // Pick up exactly where it was: the position is normally only saved
-                            // every few seconds, and whether it was playing isn't saved at all.
-                            const { videoName: name, time: t0, duration: d0, playing } = latestRef.current;
-                            if (name && t0) StorageHelper.saveContentProgress({ videoName: name, time: t0, duration: d0 });
-                            if (playing) sessionStorage.setItem('rc_resume_play', '1');
-                            window.location.reload();
-                            break;
-                        }
-                        case 'logout': {
-                            const { debugLog } = require('../../common/auth');
-                            debugLog('Screen applying remote logout', { cmdAge: 'ts ' + cmd.timestamp, lastHandled: lastControlTs.current });
-                            const t = getToken();
-                            if (t) fetch(`${domain}/api/v1/remote/play`, { method: 'DELETE', headers: { Authorization: `Bearer ${t}` }, keepalive: true }).catch(() => {});
-                            clearAuth();
-                            window.history.replaceState({}, '', window.location.origin + window.location.pathname);
-                            window.location.reload();
-                            break;
-                        }
-                        case 'stop': {
-                            const t = getToken();
-                            if (t) {
-                                fetch(`${domain}/api/v1/remote/play`, { method: 'DELETE', headers: { Authorization: `Bearer ${t}` } }).catch(() => {});
-                            }
-                            // A navigation differing from the current URL only by its hash is a
-                            // same-document fragment navigation and never actually reloads — with or
-                            // without an explicit reload() right after (that races it and can just
-                            // reload the still-hash-bearing page instead). history.replaceState makes
-                            // the hash-free URL the one on the address bar first, so reload() re-fetches
-                            // against that.
-                            window.history.replaceState({}, '', window.location.origin + window.location.pathname);
-                            window.location.reload();
-                            break;
-                        }
-                        default: break;
-                    }
-                    if (cmd.action === 'logout' || cmd.action === 'stop' || cmd.action === 'reload') break; // page is reloading
-                }
+                applyCmds(cmds);
             } catch (e) { console.error('[remote control] poll err', e); }
         };
         // At once when the server says a command is waiting (common/remoteLink.js), else every
         // 0.8 s while that link is down. One request at a time: when the server is slow,
         // overlapping polls piled up and took the browser's few connections to it away from the
         // video stream.
-        return livePoll(pollOnce, { types: ['control'], fastMs: 800 });
+        // A command that comes with its nudge is applied straight away — one trip from the remote
+        // to here instead of three. If one before it might have been missed (it's newer than the
+        // last one handled here), or it's the first since opening, the queue is fetched instead.
+        const handle = (msg) => {
+            const cmd = msg?.cmd;
+            if (!cmd || !controlPrimed.current) return false;
+            if (cmd.timestamp <= lastControlTs.current) return true;
+            if ((msg.prev || 0) > lastControlTs.current) return false;
+            if (cmd.screen && cmd.screen !== screenId()) {
+                // Another screen's: nothing to do, but nothing missed either.
+                lastControlTs.current = cmd.timestamp;
+                return true;
+            }
+            applyCmds([cmd]);
+            return true;
+        };
+        return livePoll(pollOnce, { types: ['control'], fastMs: 800, handle });
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, []);
 
@@ -714,6 +739,9 @@ function VideoControls({ time,
     // latest values in a ref, synced every render, so the push interval below can stay on a
     // stable 2s cadence instead of restarting (and losing its timing) on every time-code tick.
     const statusRef = useRef(null);
+    const pushStatusRef = useRef(null); // reports the status now (set by the push effect below)
+    const lastShapeRef = useRef('');
+    const lastTimeRef = useRef(0);
     useEffect(() => {
         statusRef.current = {
             videoName: videoSrc ? videoName : '', playing: playerState === 'play', currentTime: time, duration,
@@ -722,6 +750,16 @@ function VideoControls({ time,
             fontSize: fontConfig.size, subBg: fontConfig.transparency, subColor: fontConfig.color || 'white',
             playerConfig,
         };
+        // Anything but the clock ticking (play/pause, volume, subtitles…), or a jump in position:
+        // tell the remotes now rather than at the next regular report.
+        const { currentTime: _t, ...rest } = statusRef.current;
+        const shape = JSON.stringify(rest);
+        const jumped = Math.abs((time || 0) - lastTimeRef.current) > 3;
+        lastTimeRef.current = time || 0;
+        if (shape !== lastShapeRef.current || jumped) {
+            lastShapeRef.current = shape;
+            pushStatusRef.current?.();
+        }
     });
 
     // Screens report even with nothing loaded, so the remote can still change their settings;
@@ -731,16 +769,19 @@ function VideoControls({ time,
         const domain = localStorage.getItem('domain');
         if (!domain) return;
         let pushing = false; // one at a time, as with the poll above
+        let again = false;   // a change came in meanwhile: report once more right after
         const push = () => {
+            if (pushing) { again = true; return; }
             if (!getToken() || pushing) return;
             pushing = true;
-            authFetch(`${domain}/api/v1/remote/status`, {
+            controlFetch('/api/v1/remote/status', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 // Black/blur are VideoPlayer state, which doesn't re-render this component, so
                 // they're read fresh at push time rather than captured into statusRef.
                 body: JSON.stringify({
                     ...statusRef.current,
+                    screen: screenId(),
                     black: screenEffects.black,
                     blur: screenEffects.blur,
                     fullscreen: isRemoteFullscreen(),
@@ -749,11 +790,12 @@ function VideoControls({ time,
                     subtitles: remoteSubsRef.current.map(x => x.name),
                     speedTest: speedTestState.result,
                 }),
-            }).catch(() => {}).finally(() => { pushing = false; });
+            }).catch(() => {}).finally(() => { pushing = false; if (again) { again = false; push(); } });
         };
+        pushStatusRef.current = push;
         push();
         const id = setInterval(push, 1200);
-        return () => clearInterval(id);
+        return () => { clearInterval(id); if (pushStatusRef.current === push) pushStatusRef.current = null; };
     }, [videoSrc]);
 
     // The quick menu's entries (QuickMenu.js), from the player's current state.

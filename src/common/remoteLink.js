@@ -4,6 +4,7 @@
 // of each waiting for its next poll. The data itself still comes through the usual requests
 // (livePoll below), so polling is the fallback whenever the link is down, just slower.
 import { getToken } from './auth';
+import { controlDomain, onControlDomainChange } from './controlDomain';
 
 const PATH = '/api/v1/remote/ws';
 const RETRY_MS = [1000, 2000, 4000, 8000, 15000];
@@ -22,7 +23,8 @@ const emit = (type, msg) => listeners.get(type)?.forEach(fn => { try { fn(msg); 
 function connect() {
     clearTimeout(retryTimer);
     retryTimer = null;
-    const domain = localStorage.getItem('domain');
+    // The home address when it answers, even if this device's route is the tunnel (controlDomain.js).
+    const domain = controlDomain();
     const token = getToken();
     if (!domain || !token || typeof WebSocket !== 'function') { retry(); return; }
     let socket;
@@ -69,6 +71,8 @@ function start() {
     if (started) return;
     started = true;
     connect();
+    // Moved to (or away from) the home address: reconnect there.
+    onControlDomainChange(() => { try { ws?.close(); } catch {} ws = null; attempt = 0; connect(); });
     window.addEventListener('online', reconnectNow);
     document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') reconnectNow(); });
     // A link that went quiet (Wi-Fi dropped without the socket noticing) is replaced.
@@ -88,11 +92,12 @@ export function onLink(type, fn) {
 }
 
 // Runs fetchOnce(signal) every `fastMs` while the link is down, every `slowMs` while it's up,
-// and at once on a nudge of one of `types` or a reconnect. One at a time; a nudge during a run
+// and at once on a nudge of one of `types` or a reconnect — unless `handle(msg)` dealt with the
+// message itself (returns true), e.g. a command that came with its nudge. One at a time; a nudge during a run
 // runs it again right after, so nothing sent meanwhile waits for the next round. Each run is cut
 // off after TIMEOUT_MS: a request hung on a dead connection used to stall the loop for minutes.
 const TIMEOUT_MS = 8000;
-export function livePoll(fetchOnce, { types = [], fastMs, slowMs = 5000 }) {
+export function livePoll(fetchOnce, { types = [], fastMs, slowMs = 5000, handle }) {
     let running = false, again = false, last = 0, stopped = false;
     const run = async () => {
         if (stopped) return;
@@ -108,6 +113,9 @@ export function livePoll(fetchOnce, { types = [], fastMs, slowMs = 5000 }) {
     };
     const tick = () => { if (!isLive() || Date.now() - last >= slowMs) run(); };
     const id = setInterval(tick, fastMs);
-    const offs = [...types, 'ready'].map(t => onLink(t, run));
+    const offs = [
+        ...types.map(t => onLink(t, (msg) => { if (!(handle && handle(msg))) run(); })),
+        onLink('ready', run),
+    ];
     return () => { stopped = true; clearInterval(id); offs.forEach(off => off()); };
 }

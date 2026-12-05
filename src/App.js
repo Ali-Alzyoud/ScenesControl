@@ -1,4 +1,5 @@
 import NowPlayingTitle from './Components/NowPlayingTitle/NowPlayingTitle';
+import { screenId, ownQuery } from './common/screenPairing'
 import { setEditorOpen } from './common/editorState';
 import './App.css';
 import React, { useState, useEffect, useCallback, useRef, useMemo } from 'react'
@@ -168,7 +169,7 @@ function HomeQR({ domain }) {
     let stopped = false;
     const poll = setInterval(async () => {
       try {
-        const res = await fetch(`${domain}/api/v1/auth/qr-session/${qrId}`);
+        const res = await fetch(`${domain}/api/v1/auth/qr-session/${qrId}${ownQuery()}`);
         if (!res.ok || stopped) return;
         const data = await res.json();
         if (!data.token) return;
@@ -193,7 +194,7 @@ function HomeQR({ domain }) {
     fetch(`${domain}/api/v1/auth/qr-offer`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-      body: JSON.stringify({ id: qrId }),
+      body: JSON.stringify({ id: qrId, screen: screenId() }),
     }).then(res => {
       if (cancelled) return;
       if (res.ok) { setOffered(true); return; }
@@ -377,7 +378,7 @@ function App(props) {
     const poll = async (signal) => {
       const t = getToken(); if (!t) return;
       try {
-        const res = await fetch(`${syncDomain}/api/v1/remote/play`, {
+        const res = await fetch(`${syncDomain}/api/v1/remote/play${ownQuery()}`, {
           headers: { Authorization: `Bearer ${t}` }, signal,
         });
         if (!res.ok) return;

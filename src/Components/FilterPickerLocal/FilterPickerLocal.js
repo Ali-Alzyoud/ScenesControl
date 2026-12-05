@@ -1,6 +1,8 @@
 import { useEffect, useState, useCallback, useRef, useMemo } from 'react'
+import { pairedScreen } from '../../common/screenPairing'
+import { controlFetch } from '../../common/controlDomain'
 import { MdHistory, MdCast, MdCastConnected } from 'react-icons/md'
-import { MdFilterAlt, MdClose, MdSync, MdArrowUpward, MdArrowDownward, MdShuffle, MdFileDownload, MdPlaylistAdd, MdAdd, MdRemove, MdVisibility, MdVisibilityOff, MdSubtitles, MdFilterAltOff, MdRecommend, MdShare, MdMovie } from 'react-icons/md'
+import { MdFilterAlt, MdClose, MdSync, MdArrowUpward, MdArrowDownward, MdShuffle, MdFileDownload, MdPlaylistAdd, MdAdd, MdRemove, MdVisibility, MdVisibilityOff, MdSubtitles, MdFilterAltOff, MdRecommend, MdShare, MdMovie, MdBuild } from 'react-icons/md'
 import FileRecord from './FileRecordLocal'
 import { createPortal } from 'react-dom'
 import AIChat from '../AIChat/AIChat'
@@ -86,6 +88,7 @@ export const openContent = ({ video, srt, filter, image }, { keepPage = false } 
             body: JSON.stringify({
                 videoPath: video, srtPath: srt || '', filterPath: filter || '', imagePath: image || '',
                 sourceSession: sessionStorage.getItem('__sessionId') || '',
+                screen: pairedScreen(),
             }),
         }).catch(() => {});
     }
@@ -557,10 +560,10 @@ function FilterPicker({
     const castToScreen = async ({ video, srt, filter, image }) => {
         const domain = localStorage.getItem('domain');
         try {
-            const res = await authFetch(`${domain}/api/v1/remote/play`, {
+            const res = await controlFetch('/api/v1/remote/play', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ videoPath: video, srtPath: srt || '', filterPath: filter || '', imagePath: image || '', sourceSession: sessionStorage.getItem('__sessionId') || '' }),
+                body: JSON.stringify({ videoPath: video, srtPath: srt || '', filterPath: filter || '', imagePath: image || '', sourceSession: sessionStorage.getItem('__sessionId') || '', screen: pairedScreen() }),
             });
             if (res.ok) { alert.success('Sent to the other screen'); close(); }
             else alert.error(`Failed to send (${res.status})`);
@@ -843,6 +846,49 @@ function FilterPicker({
 
     // Refreshes the tab list and reloads the current tab from page 1. Used both for the
     // "Resync" button and after any mutation (move/rename/delete/create/download-complete/etc).
+    // Library drives that aren't mounted (unplugged without unmounting, or a USB drop): the tab
+    // is empty or gone. Admins get "Repair & mount" — what the Disks app does by hand.
+    const healthUrl = apiUrl ? apiUrl.replace(/\/files\/?$/, '/health') : null;
+    const [missingDrives, setMissingDrives] = useState([]);
+    const [fixingDrives, setFixingDrives] = useState(false);
+    const checkDrives = useCallback(async () => {
+        if (!isAdmin || !healthUrl) return;
+        try {
+            const res = await authFetch(`${healthUrl}/drives`);
+            if (res.ok) setMissingDrives(((await res.json()).drives || []).filter(d => !d.mounted));
+        } catch {}
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [isAdmin, healthUrl]);
+    useEffect(() => { checkDrives(); }, [checkDrives]);
+    const fixDrives = async () => {
+        if (fixingDrives || !healthUrl) return;
+        setFixingDrives(true);
+        try {
+            const res = await authFetch(`${healthUrl}/drives/fix`, { method: 'POST' });
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+            const results = (data.results || []).filter(r => r.status !== 'ok');
+            const fixed = results.filter(r => r.status === 'fixed').map(r => r.label);
+            const failed = results.filter(r => r.status !== 'fixed');
+            if (fixed.length) alert.success(`Mounted: ${fixed.join(', ')}`);
+            for (const r of failed) alert.error(`${r.label}: ${r.message}`);
+            if (!results.length) alert.info('All library drives are already mounted');
+            await resync();
+        } catch (e) {
+            alert.error(`Couldn't repair the drives (${e.message})`);
+        } finally {
+            setFixingDrives(false);
+            checkDrives();
+        }
+    };
+    const fixDrivesButton = isAdmin && (
+        <button className="filters-toolbar-btn drives-fix-btn" onClick={fixDrives} disabled={fixingDrives}
+            title="Repair the filesystem of each library drive that isn't mounted, then mount it (like Disks → Repair, then Mount)">
+            {fixingDrives ? <MdSync className="spinning" /> : <MdBuild />}
+            {fixingDrives ? 'Repairing & mounting…' : 'Repair & mount drives'}
+        </button>
+    );
+
     const resync = async () => {
         if (!apiUrl || syncing) return;
         setSyncing(true);
@@ -2493,6 +2539,15 @@ function FilterPicker({
                     </div>
                 )}
 
+                {isAdmin && missingDrives.length > 0 && (
+                    <div className="drives-missing-banner">
+                        <span>
+                            Drive not mounted: {missingDrives.map(d => `${d.label} (${d.tabs.join(', ')})`).join(' · ')}
+                        </span>
+                        {fixDrivesButton}
+                    </div>
+                )}
+
                 {moving && <div className="ytdlp-moving-banner"><MdSync className="spinning" /> Moving…</div>}
 
                 {/* Cards grid */}
@@ -2626,7 +2681,17 @@ function FilterPicker({
                                 ? `No matches for "${filterText}"`
                                 : selectedFolder === FAVORITES_TAB
                                     ? 'No favourites yet — tap the ♡ on any card to add it here'
-                                    : 'Nothing here yet'}
+                                    : (
+                                        <div className="filter-files-empty-drives">
+                                            <div>Nothing here yet</div>
+                                            {isAdmin && missingDrives.length === 0 && (
+                                                <>
+                                                    <div className="filter-files-empty-hint">Was this tab full before? Its drive may need repairing after being unplugged.</div>
+                                                    {fixDrivesButton}
+                                                </>
+                                            )}
+                                        </div>
+                                    )}
                         </div>
                     )}
                 </div>
